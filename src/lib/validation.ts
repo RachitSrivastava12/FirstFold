@@ -5,6 +5,23 @@ const HAS_SCHEME = /^[a-z][a-z\d+.-]*:\/\//i;
 const DOMAIN_LABEL = /^(?!-)[a-z\d-]{1,63}(?<!-)$/i;
 const TOP_LEVEL_DOMAIN = /^(?:[a-z]{2,63}|xn--[a-z\d-]{2,59})$/i;
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+/** Suffixes that never resolve to a public website (RFC 6761, RFC 8375 and common internal zones). */
+const NON_PUBLIC_SUFFIXES = [
+  "localhost",
+  "local",
+  "internal",
+  "intranet",
+  "lan",
+  "home",
+  "corp",
+  "private",
+  "home.arpa",
+  "arpa",
+  "test",
+  "example",
+  "invalid",
+  "onion",
+];
 
 const messages = {
   empty: "Enter your website address.",
@@ -14,6 +31,7 @@ const messages = {
   invalid: "That doesn't look like a website address. Try something like yourproduct.com.",
   private: "Enter a public website address, not a local or IP address.",
   credentials: "Remove the username or password from the address.",
+  port: "Use the standard web address without a port number.",
 } as const;
 
 /** Adds https:// when the visitor typed a bare domain such as `acme.com`. */
@@ -57,8 +75,13 @@ export const websiteUrlSchema = z
       return z.NEVER;
     }
 
-    const hostname = url.hostname.replace(/\.$/, "");
-    if (hostname === "localhost" || IPV4.test(hostname) || hostname.startsWith("[")) {
+    const hostname = url.hostname.replace(/\.$/, "").toLowerCase();
+    if (
+      hostname === "localhost" ||
+      IPV4.test(hostname) ||
+      hostname.startsWith("[") ||
+      NON_PUBLIC_SUFFIXES.some((suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`))
+    ) {
       ctx.addIssue({ code: "custom", message: messages.private });
       return z.NEVER;
     }
@@ -67,7 +90,13 @@ export const websiteUrlSchema = z
       return z.NEVER;
     }
 
+    if (url.port !== "") {
+      ctx.addIssue({ code: "custom", message: messages.port });
+      return z.NEVER;
+    }
+
     url.hash = "";
+    url.hostname = hostname;
     return { url: url.href, hostname: hostname.replace(/^www\./, "") };
   });
 

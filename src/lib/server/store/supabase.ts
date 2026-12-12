@@ -1,0 +1,280 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { isErrorCode, type StageError } from "@/lib/analysis/errors";
+import { IMPLEMENTED_STAGE_IDS, STAGE_IDS, type AnalysisStatus, type StageId, type StoredStageStatus } from "@/lib/analysis/stages";
+import type { AnalysisRecord, StageRecord } from "@/lib/analysis/types";
+import {
+  customerInsightsSchema,
+  productProfileSchema,
+  type CustomerInsights,
+  type LlmUsage,
+  type ProductProfile,
+} from "@/lib/intelligence/schema";
+import { AppError } from "@/lib/server/app-error";
+import type { SupabaseConfig } from "@/lib/server/env";
+import type { ExtractedSource, PageType } from "@/lib/server/extraction/website";
+import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, StoredIntelligence } from "@/lib/server/store/types";
+
+/**
+ * Supabase-backed store. Uses the secret key (service_role), so it must only
+ * ever run on the server; RLS with no policies blocks every other role.
+ * Ownership is enforced here by filtering on owner_hash.
+ */
+
+type AnalysisRow = {
+  id: string;
+  submitted_url: string;
+  normalized_url: string;
+  domain: string;
+  status: AnalysisStatus;
+  current_stage: StageId | null;
+  error: unknown;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  analysis_stages: Array<{
+    stage: StageId;
+    status: StoredStageStatus;
+    attempts: number;
+    started_at: string | null;
+    completed_at: string | null;
+    lease_expires_at: string | null;
+    error: unknown;
+  }>;
+};
+
+type SourceRow = {
+  source_key: string;
+  url: string;
+  page_type: PageType;
+  title: string | null;
+  description: string | null;
+  headings: unknown;
+  content: string;
+  truncated: boolean;
+  status_code: number | null;
+  screenshot_url: string | null;
+  extracted_at: string;
+};
+
+function toStageError(value: unknown): StageError | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (!isErrorCode(record.code)) return null;
+  return {
+    code: record.code,
+    message: typeof record.message === "string" ? record.message : "",
+    retryable: record.retryable === true,
+  };
+}
+
+function fail(operation: string, error: { message: string } | null): never {
+  throw new AppError("storage_failed", `${operation}: ${error?.message ?? "unknown error"}`);
+}
+
+export class SupabaseAnalysisStore implements AnalysisStore {
+  readonly kind = "supabase" as const;
+  private readonly db: SupabaseClient;
+
+  constructor(config: SupabaseConfig) {
+    this.db = createClient(config.url, config.secretKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store", signal: init?.signal ?? AbortSignal.timeout(10_000) }) },
+    });
+  }
+
+  async createOrReuse(input: CreateAnalysisInput) {
+    const { data, error } = await this.db.rpc("create_analysis", {
+      p_owner_hash: input.ownerHash,
+      p_submitted_url: input.submittedUrl,
+      p_normalized_url: input.normalizedUrl,
+      p_domain: input.domain,
+      p_dedupe_seconds: input.dedupeWindowSeconds,
+      p_stages: IMPLEMENTED_STAGE_IDS,
+    });
+    if (error) fail("create_analysis", error);
+    const row = (Array.isArray(data) ? data[0] : data) as { analysis_id?: string; reused?: boolean } | null;
+    if (!row?.analysis_id) fail("create_analysis", { message: "no row returned" });
+    return { id: row.analysis_id, reused: row.reused === true };
+  }
+
+  async getForOwner(id: string, ownerHash: string): Promise<AnalysisRecord | null> {
+    const { data, error } = await this.db
+      .from("analyses")
+      .select(
+        "id, submitted_url, normalized_url, domain, status, current_stage, error, created_at, updated_at, completed_at, analysis_stages (stage, status, attempts, started_at, completed_at, lease_expires_at, error)",
+      )
+      .eq("id", id)
+      .eq("owner_hash", ownerHash)
+      .maybeSingle<AnalysisRow>();
+    if (error) fail("get analysis", error);
+    if (!data) return null;
+
+    const stages: StageRecord[] = data.analysis_stages
+      .filter((stage) => (STAGE_IDS as readonly string[]).includes(stage.stage))
+      .map((stage) => ({
+        stage: stage.stage,
+        status: stage.status,
+        attempts: stage.attempts,
+        startedAt: stage.started_at,
+        completedAt: stage.completed_at,
+        leaseExpiresAt: stage.lease_expires_at,
+        error: toStageError(stage.error),
+      }));
+
+    return {
+      id: data.id,
+      submittedUrl: data.submitted_url,
+      normalizedUrl: data.normalized_url,
+      domain: data.domain,
+      status: data.status,
+      currentStage: data.current_stage,
+      createdAt: data.created_at,
+      updatedAt: data.updated_at,
+      completedAt: data.completed_at,
+      error: toStageError(data.error),
+      stages,
+    };
+  }
+
+  async claimStage(id: string, stage: StageId, leaseSeconds: number, maxAttempts: number) {
+    const { data, error } = await this.db.rpc("claim_analysis_stage", {
+      p_analysis_id: id,
+      p_stage: stage,
+      p_lease_seconds: leaseSeconds,
+      p_max_attempts: maxAttempts,
+    });
+    if (error) fail("claim_analysis_stage", error);
+    return typeof data === "number" ? data : null;
+  }
+
+  async finishStage(
+    id: string,
+    stage: StageId,
+    attempt: number,
+    outcome: { error: StageError | null; nextStage: StageId | null },
+  ) {
+    const { data, error } = await this.db.rpc("finish_analysis_stage", {
+      p_analysis_id: id,
+      p_stage: stage,
+      p_attempt: attempt,
+      p_error: outcome.error,
+      p_next_stage: outcome.nextStage,
+    });
+    if (error) fail("finish_analysis_stage", error);
+    return data === true;
+  }
+
+  async retryStage(id: string, stage: StageId, maxAttempts: number) {
+    const { data, error } = await this.db.rpc("retry_analysis_stage", {
+      p_analysis_id: id,
+      p_stage: stage,
+      p_max_attempts: maxAttempts,
+    });
+    if (error) fail("retry_analysis_stage", error);
+    return data === true;
+  }
+
+  async saveSources(id: string, sources: ExtractedSource[]) {
+    const { error } = await this.db.from("website_sources").upsert(
+      sources.map((source) => ({
+        analysis_id: id,
+        source_key: source.key,
+        url: source.url,
+        page_type: source.pageType,
+        title: source.title?.slice(0, 1000) ?? null,
+        description: source.description?.slice(0, 2000) ?? null,
+        headings: source.headings,
+        content: source.content,
+        truncated: source.truncated,
+        status_code: source.statusCode,
+        screenshot_url: source.screenshotUrl,
+        extracted_at: source.extractedAt,
+      })),
+      { onConflict: "analysis_id,source_key" },
+    );
+    if (error) fail("save sources", error);
+  }
+
+  async getSources(id: string): Promise<ExtractedSource[]> {
+    const { data, error } = await this.db
+      .from("website_sources")
+      .select("source_key, url, page_type, title, description, headings, content, truncated, status_code, screenshot_url, extracted_at")
+      .eq("analysis_id", id)
+      .order("source_key")
+      .returns<SourceRow[]>();
+    if (error) fail("get sources", error);
+    return (data ?? []).map((row) => ({
+      key: row.source_key,
+      url: row.url,
+      pageType: row.page_type,
+      title: row.title,
+      description: row.description,
+      headings: Array.isArray(row.headings) ? row.headings.filter((h): h is string => typeof h === "string") : [],
+      content: row.content,
+      truncated: row.truncated,
+      statusCode: row.status_code,
+      screenshotUrl: row.screenshot_url,
+      extractedAt: row.extracted_at,
+    }));
+  }
+
+  async saveProfile(id: string, data: { profile: ProductProfile; usage: LlmUsage; schemaVersion: number }) {
+    const { error } = await this.db.from("product_profiles").upsert(
+      {
+        analysis_id: id,
+        schema_version: data.schemaVersion,
+        model: data.usage.model,
+        profile: data.profile,
+        profile_usage: data.usage,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "analysis_id" },
+    );
+    if (error) fail("save profile", error);
+  }
+
+  async saveCustomers(id: string, data: { customers: CustomerInsights; usage: LlmUsage }) {
+    const { error, count } = await this.db
+      .from("product_profiles")
+      .update(
+        {
+          customer_insights: data.customers,
+          customers_model: data.usage.model,
+          customers_usage: data.usage,
+          updated_at: new Date().toISOString(),
+        },
+        { count: "exact" },
+      )
+      .eq("analysis_id", id);
+    if (error) fail("save customers", error);
+    if (count === 0) fail("save customers", { message: "no product profile row" });
+  }
+
+  async getIntelligence(id: string): Promise<StoredIntelligence> {
+    const { data, error } = await this.db
+      .from("product_profiles")
+      .select("profile, customer_insights")
+      .eq("analysis_id", id)
+      .maybeSingle<{ profile: unknown; customer_insights: unknown }>();
+    if (error) fail("get intelligence", error);
+    if (!data) return { profile: null, customers: null };
+    // Re-validate on read: stored JSON is only rendered if it still matches the schema.
+    const profile = productProfileSchema.safeParse(data.profile);
+    const customers = customerInsightsSchema.safeParse(data.customer_insights);
+    return {
+      profile: profile.success ? profile.data : null,
+      customers: customers.success ? customers.data : null,
+    };
+  }
+
+  async consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult> {
+    const { data, error } = await this.db.rpc("consume_rate_limit", {
+      p_key: key,
+      p_window_seconds: windowSeconds,
+      p_limit: limit,
+    });
+    if (error) fail("consume_rate_limit", error);
+    const row = (Array.isArray(data) ? data[0] : data) as { allowed?: boolean; retry_after_seconds?: number } | null;
+    return { allowed: row?.allowed === true, retryAfterSeconds: row?.retry_after_seconds ?? 60 };
+  }
+}

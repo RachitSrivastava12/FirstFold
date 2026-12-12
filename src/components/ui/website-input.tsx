@@ -1,8 +1,9 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Globe, Info, LoaderCircle } from "lucide-react";
-import { submitAnalysis, type AnalysisSubmissionResult } from "@/lib/analysis";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Globe, LoaderCircle } from "lucide-react";
+import { ApiError, submitAnalysis } from "@/lib/analysis";
 import { parseWebsiteUrl } from "@/lib/validation";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +17,7 @@ type Status =
   | { kind: "idle" }
   | { kind: "submitting" }
   | { kind: "error"; message: string }
-  | { kind: "result"; result: AnalysisSubmissionResult };
+  | { kind: "navigating"; hostname: string };
 
 export function WebsiteInput({ inputId, className }: WebsiteInputProps) {
   const generatedId = useId();
@@ -24,13 +25,14 @@ export function WebsiteInput({ inputId, className }: WebsiteInputProps) {
   const errorId = `${id}-error`;
   const statusId = `${id}-status`;
 
+  const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<Status>({ kind: "idle" });
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (status.kind === "submitting") return;
+    if (status.kind === "submitting" || status.kind === "navigating") return;
 
     const parsed = parseWebsiteUrl(value);
     if (!parsed.success) {
@@ -42,14 +44,19 @@ export function WebsiteInput({ inputId, className }: WebsiteInputProps) {
     setStatus({ kind: "submitting" });
     try {
       const result = await submitAnalysis(parsed.data);
-      setStatus({ kind: "result", result });
-    } catch {
-      setStatus({ kind: "error", message: "Something went wrong. Please try again." });
+      // Stay busy until the analysis screen takes over, so a second click can't start another.
+      setStatus({ kind: "navigating", hostname: parsed.data.hostname });
+      router.push(`/analyse/${result.analysisId}`);
+    } catch (error) {
+      const message =
+        error instanceof ApiError ? error.message : "Something went wrong. Please try again.";
+      setStatus({ kind: "error", message });
+      inputRef.current?.focus();
     }
   }
 
   const hasError = status.kind === "error";
-  const submitting = status.kind === "submitting";
+  const submitting = status.kind === "submitting" || status.kind === "navigating";
 
   return (
     <form noValidate onSubmit={handleSubmit} className={cn("w-full", className)}>
@@ -82,7 +89,7 @@ export function WebsiteInput({ inputId, className }: WebsiteInputProps) {
             value={value}
             onChange={(event) => {
               setValue(event.target.value);
-              if (status.kind !== "idle" && status.kind !== "submitting") setStatus({ kind: "idle" });
+              if (status.kind === "error") setStatus({ kind: "idle" });
             }}
             aria-invalid={hasError || undefined}
             aria-describedby={hasError ? errorId : undefined}
@@ -92,6 +99,7 @@ export function WebsiteInput({ inputId, className }: WebsiteInputProps) {
         <button
           type="submit"
           disabled={submitting}
+          aria-busy={submitting || undefined}
           className="group inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-full bg-ink px-6 text-[0.9375rem] font-semibold text-cream transition-[background-color,transform] duration-200 hover:bg-ink/85 active:scale-[0.98] disabled:cursor-progress disabled:opacity-80"
         >
           {submitting ? (
@@ -111,26 +119,15 @@ export function WebsiteInput({ inputId, className }: WebsiteInputProps) {
             {status.message}
           </p>
         ) : null}
-        <div id={statusId} role="status" aria-live="polite">
-          {status.kind === "result" ? <NotConnectedNotice hostname={status.result.website.hostname} /> : null}
+        <div id={statusId} role="status" aria-live="polite" className="text-muted">
+          {status.kind === "submitting" ? <p>Checking your website…</p> : null}
+          {status.kind === "navigating" ? (
+            <p>
+              Starting your analysis of <strong className="font-semibold text-ink">{status.hostname}</strong>…
+            </p>
+          ) : null}
         </div>
       </div>
     </form>
-  );
-}
-
-function NotConnectedNotice({ hostname }: { hostname: string }) {
-  return (
-    <p className="flex items-start gap-2 rounded-2xl bg-sand px-4 py-3 text-ink">
-      <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" strokeWidth={2} />
-      <span>
-        <strong className="font-semibold">{hostname}</strong> is a valid address, but live analysis
-        isn&apos;t connected yet, so nothing was sent.{" "}
-        <a href="#demo" className="font-semibold underline decoration-sun decoration-2 underline-offset-4 hover:decoration-ink">
-          See an example report
-        </a>{" "}
-        in the meantime.
-      </span>
-    </p>
   );
 }
