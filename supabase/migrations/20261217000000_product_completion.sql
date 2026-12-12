@@ -37,22 +37,27 @@ create table if not exists public.founder_purchases (
   currency text not null,
   created_at timestamptz not null default now()
 );
+-- Enforce that a saved item or research credit belongs to the analysis owner,
+-- even if a server caller makes a mistake in its ownership filter.
+create unique index if not exists analyses_id_owner_hash_key on public.analyses(id, owner_hash);
 create table if not exists public.research_access (
-  analysis_id uuid primary key references public.analyses(id) on delete cascade,
+  analysis_id uuid primary key,
   owner_hash text not null references public.founder_entitlements(owner_hash),
   source text not null check (source in ('free','credit')),
   refunded boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (analysis_id, owner_hash) references public.analyses(id, owner_hash) on delete cascade
 );
 create table if not exists public.saved_opportunities (
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
+  analysis_id uuid not null,
   opportunity_id text not null,
   owner_hash text not null references public.founder_entitlements(owner_hash),
   status text not null check (status in ('saved','contacted','replied','dismissed')),
   notes text not null default '' check (length(notes) <= 2000),
   draft text not null default '' check (length(draft) <= 1200),
   updated_at timestamptz not null default now(),
-  primary key (analysis_id, opportunity_id)
+  primary key (analysis_id, opportunity_id),
+  foreign key (analysis_id, owner_hash) references public.analyses(id, owner_hash) on delete cascade
 );
 alter table public.founder_entitlements enable row level security;
 alter table public.founder_purchases enable row level security;
