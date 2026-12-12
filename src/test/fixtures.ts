@@ -3,6 +3,7 @@
  * never imported by application code.
  */
 import type { AnalysisSnapshot, SourceView } from "@/lib/analysis/types";
+import { prospectSchema } from "@/lib/intelligence/prospects";
 import type { CustomerInsights, ProductProfile, WebsiteAssessment } from "@/lib/intelligence/schema";
 
 const unknown = { value: null, basis: "unknown" as const, evidence: null, sources: [], verified: false };
@@ -26,6 +27,13 @@ export const fixtureProfile: ProductProfile = {
   pricing: { value: "$29 per location per month", basis: "observed", evidence: "$29 per location per month", sources: ["S2"], verified: true },
   currentPositioning: unknown,
   differentiators: [],
+  companyClaims: [],
+  useCases: [{ workflow: "Build weekly rotas and let staff swap shifts", who: "Café owner", capabilities: ["Shift swaps"], outcome: "Less manual coordination", basis: "inferred", evidence: null, sources: ["S1"], verified: false }],
+  adoptionDrivers: [],
+  monetisationFeatures: [],
+  underservedUseCases: [],
+  positioningExperiments: [],
+  pricingPlans: [],
   callsToAction: [{ label: "Start free trial", purpose: "Sign up", evidence: null, sources: ["S1"], verified: true }],
   messagingWeaknesses: [],
   missingInformation: ["Whether it handles payroll"],
@@ -54,12 +62,14 @@ export const fixtureWebsite: WebsiteAssessment = {
     { dimension: "pricing_clarity", status: "clear", finding: "One price per location.", evidence: "$29 per location per month", sources: ["S2"], verified: true },
   ],
   strengths: [
-    { title: "A concrete, time-bound promise", whyItMatters: "Owners picture the outcome.", evidence: "Next week's rota, done before the lunch rush", sources: ["S1"], verified: true },
+    { title: "A concrete, time-bound promise", dimension: "messaging_clarity", whyItMatters: "Owners picture the outcome.", evidence: "Next week's rota, done before the lunch rush", sources: ["S1"], verified: true },
   ],
   fixes: [
     {
       title: "Name cafés in the headline",
       priority: "high",
+      dimension: "audience_clarity",
+      location: "Homepage hero",
       problem: "The hero never says who it's for.",
       whyItMatters: "Owners can't tell at a glance that it's built for them.",
       suggestion: "Add 'for cafés and restaurants' to the headline.",
@@ -71,6 +81,8 @@ export const fixtureWebsite: WebsiteAssessment = {
     {
       title: "Show the Square integration above the fold",
       priority: "medium",
+      dimension: "trust_credibility",
+      location: "Homepage hero",
       problem: "Square is mentioned once, far down the page.",
       whyItMatters: "It's a deciding factor for Square users.",
       suggestion: "Add a 'Works with Square' line under the button.",
@@ -127,6 +139,16 @@ export const fixtureCustomers: CustomerInsights = {
   assumptions: ["Owners choose the tool themselves"],
 };
 
+export const fixtureProspect = prospectSchema.parse({
+  domain: "cafeco.example", companyName: "CafeCo", websiteUrl: "https://cafeco.example/", description: "A café group operating several locations.",
+  segment: "Independent cafés with 2–5 locations", useCase: "Coordinate weekly shifts and staff swaps across locations",
+  whyItMightBenefit: "Its published workflow includes weekly shift planning, which a rota tool could support.",
+  evidence: [{ quote: "Our managers schedule weekly shifts and staff swaps online.", url: "https://cafeco.example/operations", pageTitle: "Operations" }],
+  signal: null, intent: "unknown", fit: "possible", fitReasons: ["Direct workflow"], approachRole: "Operations manager",
+  publicContact: null, outreachAngle: "Shift planning", outreachDraft: "Your operations page describes weekly shift planning. Could Tidyshift help coordinate swaps across locations? [Your name]",
+  sources: [{ url: "https://cafeco.example/operations", title: "Operations" }], researchedAt: "2026-12-12T00:00:00.000Z",
+});
+
 export function fixtureSnapshot(overrides: Partial<AnalysisSnapshot> = {}): AnalysisSnapshot {
   return {
     id: "6f1c2a8e-3b7d-4c5e-9a1f-2b3c4d5e6f70",
@@ -155,10 +177,13 @@ export function fixtureSnapshot(overrides: Partial<AnalysisSnapshot> = {}): Anal
       firstHeading: "Next week's rota, done before the lunch rush",
       screenshotUrl: null,
       extractedAt: "2026-12-12T09:00:30.000Z",
+      hero: null,
     },
     profile: fixtureProfile,
     website: fixtureWebsite,
     customers: fixtureCustomers,
+    coverage: null,
+    research: null,
     persistence: "supabase",
     ...overrides,
   };

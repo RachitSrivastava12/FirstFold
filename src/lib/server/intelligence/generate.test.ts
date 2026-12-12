@@ -35,6 +35,7 @@ const sources: ExtractedSource[] = [
     screenshotUrl: null,
     extractedAt: "2026-12-12T00:00:00.000Z",
     truncated: false,
+    hero: { method: "rendered", confidence: "high", eyebrow: null, headline: "Next week's rota, done before the lunch rush", supporting: null, primaryCta: "Start free trial", secondaryCta: null, semanticH1: "Next week's rota, done before the lunch rush", alternatives: [], notes: [] },
   },
   {
     key: "S2",
@@ -77,14 +78,15 @@ function rawProfile(overrides: Partial<ProductProfileOutput> = {}): ProductProfi
     pricing: fact("$29 per location per month", "observed", "$29 per location per month", ["S2"]),
     currentPositioning: fact("", "unknown", "something", ["S1"]),
     differentiators: [],
+    companyClaims: [],
+    useCases: [],
+    adoptionDrivers: [],
+    monetisationFeatures: [],
+    underservedUseCases: [],
+    positioningExperiments: [{ hypothesis: "Square users value an integration", change: "Test a Square headline", where: "Homepage hero", audience: "Restaurant owners", howToTest: "Ask five owners", successSignal: "They understand the value", sources: ["S1", "bogus"] }],
+    pricingPlans: [],
     callsToAction: [{ label: "Start free trial", purpose: "Sign up", evidence: "", sources: ["S1"] }],
     missingInformation: ["Who it's for beyond restaurants"],
-    positioningRecommendation: {
-      recommendation: "Lead with the Square integration.",
-      rationale: "It's buried.",
-      howToValidate: "Ask five owners.",
-      sources: ["S1", "bogus"],
-    },
     uncertainties: [],
     ...overrides,
   });
@@ -111,7 +113,7 @@ describe("normalizeProductProfile", () => {
   it("drops empty items and citations to sources that don't exist", () => {
     expect(profile.capabilities).toHaveLength(2);
     expect(profile.targetAudience.sources).toEqual(["S1"]);
-    expect(profile.positioningRecommendation.sources).toEqual(["S1"]);
+    expect(profile.positioningExperiments[0].sources).toEqual(["S1"]);
   });
 
   it("represents unknowns as null with no evidence", () => {
@@ -127,11 +129,11 @@ describe("normalizeProductProfile", () => {
     expect(() => normalizeProductProfile(empty, "https://tidyshift.io/", sources)).toThrow(AppError);
   });
 
-  it("rejects a profile with no positioning recommendation", () => {
+  it("allows a profile with no positioning experiment when evidence is thin", () => {
     const raw = rawProfile({
-      positioningRecommendation: { recommendation: "  ", rationale: "", howToValidate: "", sources: [] },
+      positioningExperiments: [],
     });
-    expect(() => normalizeProductProfile(raw, "https://tidyshift.io/", sources)).toThrow(/invalid_output/);
+    expect(normalizeProductProfile(raw, "https://tidyshift.io/", sources).positioningExperiments).toEqual([]);
   });
 });
 
@@ -213,12 +215,7 @@ function rawWebsite(overrides: Partial<WebsiteAssessmentOutput> = {}): WebsiteAs
     sources: ["S1"],
   });
   return websiteAssessmentOutputSchema.parse({
-    firstImpression: {
-      headline: { text: "Next week's rota, done before the lunch rush", sources: ["S1"] },
-      subheadline: { text: "Rotas powered by AI magic", sources: ["S1"] },
-      primaryCta: { text: "Start free trial", sources: ["S1"] },
-      summary: "A scheduling tool for hospitality.",
-    },
+    firstImpression: { summary: "A scheduling tool for hospitality." },
     health: [
       health("messaging_clarity", "clear", "Next week's rota, done before the lunch rush"),
       health("audience_clarity", "needs_attention"),
@@ -228,14 +225,14 @@ function rawWebsite(overrides: Partial<WebsiteAssessmentOutput> = {}): WebsiteAs
       health("cta_clarity", "clear"),
     ],
     strengths: [
-      { title: "Concrete promise", whyItMatters: "Owners picture it.", evidence: "done before the lunch rush", sources: ["S1"] },
-      { title: "Invented proof", whyItMatters: "Social proof.", evidence: "Loved by 10,000 cafés", sources: ["S1"] },
+      { title: "Concrete promise", dimension: "messaging_clarity", whyItMatters: "Owners picture it.", evidence: "done before the lunch rush", sources: ["S1"] },
+      { title: "Invented proof", dimension: "trust_credibility", whyItMatters: "Social proof.", evidence: "Loved by 10,000 cafés", sources: ["S1"] },
     ],
     fixes: [
-      { title: "Tidy the footer", priority: "low", problem: "p", whyItMatters: "w", suggestion: "s", howToValidate: "v", evidence: "", sources: [] },
-      { title: "Name cafés in the headline", priority: "high", problem: "p", whyItMatters: "w", suggestion: "Say who it's for", howToValidate: "v", evidence: "lunch rush", sources: ["S1"] },
-      { title: "Name cafés in the headline!", priority: "medium", problem: "dup", whyItMatters: "w", suggestion: "s", howToValidate: "v", evidence: "", sources: [] },
-      { title: "No suggestion", priority: "high", problem: "p", whyItMatters: "w", suggestion: " ", howToValidate: "v", evidence: "", sources: [] },
+      { title: "Tidy the footer", priority: "low", dimension: "trust_credibility", location: "Footer", problem: "p", whyItMatters: "w", suggestion: "s", howToValidate: "v", evidence: "", sources: [] },
+      { title: "Name cafés in the headline", priority: "high", dimension: "audience_clarity", location: "Hero", problem: "p", whyItMatters: "w", suggestion: "Say who it's for", howToValidate: "v", evidence: "lunch rush", sources: ["S1"] },
+      { title: "Name cafés in the headline!", priority: "medium", dimension: "audience_clarity", location: "Hero", problem: "dup", whyItMatters: "w", suggestion: "s", howToValidate: "v", evidence: "", sources: [] },
+      { title: "No suggestion", priority: "high", dimension: "messaging_clarity", location: "Hero", problem: "p", whyItMatters: "w", suggestion: " ", howToValidate: "v", evidence: "", sources: [] },
     ],
     messaging: {
       headline: { verdict: "revise", proposed: "\u201cCafé rotas, done before the lunch rush\u201d", rationale: "Names the audience." },
@@ -248,7 +245,7 @@ function rawWebsite(overrides: Partial<WebsiteAssessmentOutput> = {}): WebsiteAs
 
 describe("normalizeWebsiteAssessment", () => {
   const profile = normalizeProductProfile(rawProfile(), "https://tidyshift.io/", sources);
-  const assessment = normalizeWebsiteAssessment(rawWebsite(), profile, sources);
+  const assessment = normalizeWebsiteAssessment(rawWebsite(), profile, sources).assessment;
 
   it("keeps quoted hero copy only when it is on the page", () => {
     expect(assessment.firstImpression.headline?.text).toBe("Next week's rota, done before the lunch rush");
@@ -266,11 +263,11 @@ describe("normalizeWebsiteAssessment", () => {
 
   it("drops unverifiable evidence and contradictions with the verified profile", () => {
     const trust = assessment.health.find((item) => item.dimension === "trust_credibility");
-    expect(trust).toMatchObject({ status: "clear", evidence: null, verified: false });
+    expect(trust).toMatchObject({ status: "insufficient_evidence", evidence: null, verified: false });
     // "not applicable" is only meaningful for pricing; the first entry per dimension wins.
     expect(assessment.health.find((item) => item.dimension === "cta_clarity")?.status).toBe("insufficient_evidence");
     const noPricing = normalizeProductProfile(rawProfile({ pricing: fact("", "unknown") }), "https://tidyshift.io/", sources);
-    const pricing = normalizeWebsiteAssessment(rawWebsite(), noPricing, sources).health.find((item) => item.dimension === "pricing_clarity");
+    const pricing = normalizeWebsiteAssessment(rawWebsite(), noPricing, sources).assessment.health.find((item) => item.dimension === "pricing_clarity");
     expect(pricing?.status).toBe("insufficient_evidence");
   });
 

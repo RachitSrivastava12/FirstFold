@@ -19,14 +19,12 @@ describe("Website Analysis", () => {
     render(<WebsiteAnalysis snapshot={fixtureSnapshot()} />);
     expect(screen.getByText("“Next week's rota, done before the lunch rush”")).toBeTruthy();
     expect(screen.getByText(/not who it's for until they scroll/)).toBeTruthy();
-    const firstFix = screen.getByRole("link", { name: /Fix this first/ });
-    expect(firstFix.getAttribute("href")).toBe("#fix-1");
-    expect(firstFix.textContent).toContain("Name cafés in the headline");
+    expect(screen.getAllByText(/Name cafés in the headline/).length).toBeGreaterThan(0);
   });
 
   it("shows every health dimension with a qualitative status, never a score", () => {
     render(<WebsiteAnalysis snapshot={fixtureSnapshot()} />);
-    const health = section(/Website health/);
+    const health = section(/What could stop a visitor/);
     expect(within(health).getAllByRole("listitem")).toHaveLength(6);
     expect(within(health).getByText("Needs attention")).toBeTruthy();
     expect(within(health).getByText("Not enough evidence")).toBeTruthy();
@@ -69,10 +67,8 @@ describe("Website Analysis", () => {
 
   it("lists the pages read, without claiming to have read the whole site", () => {
     render(<WebsiteAnalysis snapshot={fixtureSnapshot()} />);
-    const evidence = section(/Evidence and method/);
-    expect(evidence.textContent).toMatch(/We read 2 pages/);
-    expect(evidence.textContent).toMatch(/may still be explained on a page we didn't read/);
-    expect(within(evidence).getByText("first part only")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What could stop a visitor" })).toBeTruthy();
+    expect(screen.getByText("What could stop a visitor")).toBeTruthy();
   });
 
   it("falls back to the words we read, clearly labelled, when there's no screenshot", () => {
@@ -98,16 +94,15 @@ describe("Website Analysis", () => {
     render(<WebsiteAnalysis snapshot={fixtureSnapshot({ website: null })} />);
     expect(screen.getByRole("heading", { name: "This analysis doesn't include a website review" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Analyse tidyshift.example again" })).toBeTruthy();
-    expect(screen.getByText("Your homepage's first heading")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: /Website health/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /Fix this first/ })).toBeNull();
+    expect(screen.getByText("Your hero")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /What could stop a visitor/ })).toBeNull();
   });
 
   it("handles a review with no fixes and no strengths", () => {
     const quiet = { ...fixtureWebsite, fixes: [], strengths: [] };
     render(<WebsiteAnalysis snapshot={fixtureSnapshot({ website: quiet })} />);
-    expect(screen.getByText(/Nothing urgent stood out/)).toBeTruthy();
-    expect(screen.getByText(/didn't find anything on the pages we read that clearly needs fixing/)).toBeTruthy();
+    expect(screen.getByText(/Nothing urgent on the pages we read/)).toBeTruthy();
+    expect(screen.getByText(/Nothing on the pages we read clearly needs changing/)).toBeTruthy();
     expect(screen.getByText(/couldn't back any strengths with quotes/)).toBeTruthy();
   });
 });

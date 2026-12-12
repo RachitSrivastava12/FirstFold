@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { WebsiteAnalysis } from "@/components/workspace/website/website-analysis";
-import { PagesMeta } from "@/components/workspace/pages-meta";
+import { SourcesDrawer } from "@/components/workspace/sources-drawer";
 import { WorkspacePageUnavailable } from "@/components/workspace/page-unavailable";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
@@ -27,7 +27,7 @@ async function Content({ params }: { params: PageProps<"/analyse/[id]/website">[
         slug="website"
         websiteUrl={snapshot.normalizedUrl}
         domain={snapshot.domain}
-        meta={<PagesMeta count={snapshot.sources.length} />}
+        meta={<SourcesDrawer sources={snapshot.sources} coverage={snapshot.coverage} extractedAt={snapshot.homepage?.extractedAt ?? null} />}
       />
       <WebsiteAnalysis snapshot={snapshot} />
     </>

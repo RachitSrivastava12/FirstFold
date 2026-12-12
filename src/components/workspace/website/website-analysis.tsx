@@ -2,7 +2,6 @@ import { TriangleAlert } from "lucide-react";
 import { EvidenceToggle, toSourceMap } from "@/components/analysis/evidence";
 import { ReanalyseButton } from "@/components/workspace/reanalyse-button";
 import { SectionTitle } from "@/components/workspace/section-title";
-import { CaveatList, SourcesPanel } from "@/components/workspace/sources-panel";
 import { FirstImpression } from "@/components/workspace/website/first-impression";
 import { FixList, Strengths } from "@/components/workspace/website/fixes";
 import { HealthCheck } from "@/components/workspace/website/health-check";
@@ -20,17 +19,7 @@ export function WebsiteAnalysis({ snapshot }: { snapshot: AnalysisSnapshot }) {
 
   return (
     <div className="workspace-container py-8 sm:py-10">
-      <FirstImpression
-        domain={snapshot.domain}
-        homepage={snapshot.homepage}
-        screenshotUrl={snapshot.homepage?.screenshotUrl ?? null}
-        assessment={assessment}
-        legacyCopy={{
-          headline: snapshot.homepage?.firstHeading ?? null,
-          subheadline: snapshot.homepage?.description ?? null,
-          cta: null,
-        }}
-      />
+      <FirstImpression domain={snapshot.domain} homepage={snapshot.homepage} assessment={assessment} />
 
       {assessment ? (
         <>
@@ -44,10 +33,6 @@ export function WebsiteAnalysis({ snapshot }: { snapshot: AnalysisSnapshot }) {
       ) : (
         <LegacyNotice snapshot={snapshot} sources={sources} />
       )}
-
-      <SourcesPanel sources={snapshot.sources} extractedAt={snapshot.homepage?.extractedAt ?? null}>
-        <CaveatList title="What we're unsure about" items={snapshot.profile?.uncertainties ?? []} />
-      </SourcesPanel>
     </div>
   );
 }

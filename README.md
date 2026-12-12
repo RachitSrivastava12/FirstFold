@@ -4,7 +4,7 @@ You built the product. Now find your customers.
 
 Enter a website URL and FirstFold reads the site, works out what the product is, and identifies who it could be for. Every claim is labelled as stated on the site (with a verified quote), our reading, or not stated.
 
-**Built so far:** the landing page and the first three analysis stages (reading the website, understanding the product, identifying ideal customers). Market research, growth opportunities, the website transformation, reports and payments are not built yet, and the UI marks them as *not yet available*.
+**Built so far:** the landing page, website and product analysis, customer segment hypotheses, and optional public prospect research. Market research, growth opportunities, the website transformation, reports and payments are not built yet.
 
 ## Run
 
@@ -47,6 +47,7 @@ Both providers share one core (`src/lib/server/llm/structured.ts`). It handles J
 1. Create a project, then apply the migrations in `supabase/migrations/` in filename order (`supabase db push`, or paste each into the SQL editor):
    - `20261212000000_analysis_pipeline.sql`: tables, RLS lockdown, state-transition functions.
    - `20261213000000_website_assessment.sql`: adds the nullable `product_profiles.website_assessment` column. It's additive, and older analyses keep working. Until it's applied, existing analyses still render (without a website review), but saving new ones fails with a clear server log.
+   - `20261214000000_research.sql`: adds wider page types, measured hero and coverage, and research runs plus a public-data cache. It is required for new analyses and prospect research. Apply it locally first; this implementation did not apply it to production.
 2. Copy the project URL and a **secret key** (`sb_secret_…`) from *Project Settings → API Keys*.
 
 The migration enables RLS on every table and creates **no policies**. It also revokes all table and function privileges from `anon` and `authenticated`, so the publishable key can read nothing. Only the server, using the secret key, can access data.
@@ -72,11 +73,13 @@ A finished analysis opens a workspace at `/analyse/[id]/website`, and `/analyse/
 | --- | --- | --- |
 | `/analyse/[id]/website` | Website Analysis: first impression, health check, fixes, strengths, messaging before and after | live |
 | `/analyse/[id]/product` | Product Intelligence: positioning, opportunity, capabilities, model and pricing | live |
-| `/analyse/[id]/customers` | Customer Discovery: customer *hypotheses* (real prospects come later) | live |
+| `/analyse/[id]/customers` | Customer Discovery: optional prospect research, evidence, filters and CSV export | live after research migration |
 | `/analyse/[id]/market` | Market Opportunities | not yet available |
 | `/analyse/[id]/growth` | Growth Plan | not yet available |
 
-Workspace pages only **read** the persisted analysis, with an owner-checked query deduplicated per request. They never claim or run a stage, so navigating can't start an analysis or call Firecrawl or Gemini. Sections live in `src/lib/workspace/sections.ts`; a later phase changes a section's `status` and adds its page.
+Workspace pages read the persisted analysis with an owner-checked query. Visiting Customer Discovery never starts a new research run. Once the founder explicitly starts one, the page advances its saved steps and can resume an incomplete run after navigation. Sections live in `src/lib/workspace/sections.ts`.
+
+Prospect research defaults to at most 6 searches, 8 candidate companies, 14 page reads and 10 results shown per run. Search and page reads use a seven-day public-data cache. These are ceilings, not a promise of that many useful prospects. Weak fits and competitors are discarded. Company identity and quotations are checked against retrieved pages; fit and outreach remain interpretations. A related workflow alone does not establish an unmet need or buying intent. No outreach is sent.
 
 The website review is produced by the **same** Gemini call as the product profile (stage 2), so it costs no extra request. Analyses from before it existed (schema version 1) still open: the page shows what was captured and offers a fresh analysis.
 

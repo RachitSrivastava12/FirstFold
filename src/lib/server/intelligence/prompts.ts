@@ -1,4 +1,5 @@
 import type { ExtractedSource } from "@/lib/server/extraction/website";
+import type { Hero } from "@/lib/intelligence/hero";
 import type { ProductProfile } from "@/lib/intelligence/schema";
 
 /**
@@ -60,20 +61,56 @@ const EXTRACTION_RULES = `How to read scraped pages:
 - You only have the pages listed below, not the whole website. Never say something is missing from "the website"; say it isn't clear "on the pages we read".
 - Don't judge visual design, speed, accessibility or conversion rates: you can't see or measure them.`;
 
-const STYLE_RULES = `Style: plain, specific English a busy founder can scan. No hype, no superlatives ("perfectly", "excellent"), no marketing clichés, no emojis, no percentages or predicted outcomes. Refer to the product by name. Address the founder as "you".`;
+/**
+ * What a company's own website can and can't establish. Enforced again in
+ * code (claims.ts), so these are the first line of defence, not the only one.
+ */
+export const EVIDENCE_LIMITS = `What the website can and can't prove:
+- It can show that a feature exists and what the company claims. It cannot show that a feature is unique, rare, better than competitors, or wanted by customers: you have not researched competitors or demand.
+- Call differences "potential differentiators" to validate. Never write "unique", "the only", "massive/key/rare differentiator", "competitors lack", "will win", "customers love/want" or similar.
+- Uptime, speed, scale, security and customer counts are the company's claims. Attribute them ("Acme says…"); never state them as verified facts.
+- You haven't clicked anything. Never say a button, link or form works or where it leads.
+- A clear description of a product is not a differentiated position. Judge them separately.`;
+
+const STYLE_RULES = `Style: plain, specific English a busy founder can scan in seconds. Short sentences; one idea each. No hype, no superlatives ("perfectly", "excellent"), no marketing clichés, no emojis, no percentages or predicted outcomes. Refer to the product by name. Address the founder as "you".`;
 
 /** Lists the pages the model was given, so it can reason about scope. */
 export function describeCoverage(sources: ExtractedSource[]): string {
   return sources
-    .map((source) => `${source.key}: ${source.pageType} page, ${attribute(source.url)}${source.truncated ? " (long page, only the first part was read)" : ""}`)
+    .map((source) => `${source.key}: ${source.pageType.replace("_", " ")} page, ${attribute(source.url)}${source.truncated ? " (long page, only the first part was read)" : ""}`)
+    .join("\n");
+}
+
+/** The measured hero, so the model reviews what visitors actually see first. */
+export function describeHero(hero: Hero | null | undefined): string {
+  if (!hero?.headline) return "We couldn't identify the hero. Don't guess which line is the headline.";
+  const how =
+    hero.method === "rendered"
+      ? `measured in the rendered page (${hero.confidence} confidence)`
+      : "taken from the page structure, NOT measured: it may not be what visitors read first";
+  const line = (label: string, value: string | null) => `${label}: ${value ? `"${fenceUntrusted(value)}"` : "(none found)"}`;
+  return [
+    `How identified: ${how}`,
+    line("Eyebrow (small line above)", hero.eyebrow),
+    line("Headline (most prominent text)", hero.headline),
+    line("Supporting line", hero.supporting),
+    line("Primary button", hero.primaryCta),
+    line("Secondary button", hero.secondaryCta),
+    hero.alternatives.length ? `Other similarly prominent lines: ${hero.alternatives.map((text) => `"${fenceUntrusted(text)}"`).join("; ")}` : null,
+  ]
+    .filter(Boolean)
     .join("\n");
 }
 
 const WEBSITE_REVIEW_RULES = `Website review ("website" in the schema). Judge the homepage the way a sceptical first-time visitor from the target audience would, using the other pages only for context. Your job is to find what would make that visitor hesitate, and to say plainly what already works. Most sites, even good ones, have a few real gaps; don't invent problems to fill the list, and don't wave real gaps through.
 
-First impression: copy the hero headline, the sentence that supports it and the main hero button label exactly as written. Leave "text" empty if you can't tell which text it is.
+The hero (eyebrow, headline, supporting line, buttons) is given to you below as measured on the rendered page. Review that hero; don't pick a different headline from the page text.
 
-Health: one entry per dimension, in this order: messaging_clarity, audience_clarity, value_proposition, cta_clarity, trust_credibility, pricing_clarity.
+First impression: one sentence on what a visitor understands within five seconds.
+
+Health: one entry per dimension, in this order: messaging_clarity, audience_clarity, value_proposition, differentiation, cta_clarity, trust_credibility, pricing_clarity.
+- differentiation asks whether the pages tell a visitor why to choose this over the alternatives they already use. A clear description is not enough. Even when the pages state a reason, it is the company's claim, not a proven advantage.
+- If your first impression or a fix says something is unclear, the matching dimension can't be "clear".
 - "clear": the pages make it obvious, and you can quote the text that does it.
 - "needs_attention": a real gap a visitor would notice. Say what's missing or confusing.
 - "insufficient_evidence": the pages we read don't let you judge it.
@@ -83,11 +120,11 @@ Strengths: up to 3 things that already work, strongest first. Say why each helps
 
 Evidence quotes: quote sentences or headings visitors read, never code samples, navigation menus or bracketed link text. One quote per claim; don't stitch separate lines together.
 
-Fixes: up to 5, most important first. Each must change what a visitor understands or does, not polish. Priority:
+Fixes: up to 5, most important first. Each must change what a visitor understands or does, not polish. If the pages already work, return fewer or none: don't manufacture problems. For each, say where it occurs, the issue you observed (a fact about the page), why it matters, and the change to try (an experiment). Name the health dimension it improves. Priority:
 - "high": a visitor could miss what the product is, who it's for, or why it beats the alternative.
 - "medium": an interested visitor lacks something they need to act: proof, pricing, a clear next step.
 - "low": a refinement that helps once the basics are clear.
-Fixes must not repeat each other, a strength, or the positioning recommendation. If the site is already clear, return fewer fixes.
+Fixes must not repeat each other, a strength, or a positioning experiment.
 "howToValidate" must be doable this week without analytics the founder may not have: e.g. a five-second test with five people from the audience, asking recent sign-ups, or an A/B test only if the site clearly has traffic.
 
 Messaging: for the headline, the supporting sentence and the main button, either keep the current copy ("keep") or propose a replacement ("revise"); use "insufficient_evidence" when you couldn't identify the current copy.
@@ -97,17 +134,23 @@ Messaging: for the headline, the supporting sentence and the main button, either
 - Match the product's existing tone.`;
 
 export function productProfileMessages(websiteUrl: string, sources: ExtractedSource[]) {
-  const system = `You are FirstFold's product analyst. You read a founder's website, describe their product accurately, point out one positioning opportunity, and review how well the homepage explains it.
+  const hero = sources.find((source) => source.pageType === "homepage")?.hero ?? null;
+  const system = `You are FirstFold's product strategist. You read a founder's website, describe their product accurately, find strategic insight the founder may not have articulated, and review how well the homepage explains it.
 
 ${UNTRUSTED_RULES}
 
 ${HONESTY_RULES}
 
+${EVIDENCE_LIMITS}
+
 ${EXTRACTION_RULES}
 
-Product profile ("profile" in the schema):
+Product profile ("profile" in the schema). The founder already knows what their product does; the value is in connecting it to concrete work:
 - Separate facts from interpretation: anything not stated on the pages is "inferred", however likely.
-- The positioning recommendation is strategic (who it's for, what it replaces, why it wins), not a copy or layout tweak.
+- Return 3 to 5 use cases. Each is a concrete workflow: a specific person in a specific situation, the trigger, what they do with which capabilities, and the problem it removes. Not feature names and not generic goals. "Track clicks on social posts" is too generic; "A social media manager tags each client's Instagram story link with UTM codes so the client report shows which story drove sign-ups" is a use case.
+- Monetisation features and underserved use cases are hypotheses grounded in capabilities the pages show.
+- Positioning experiments are small and reversible (a headline variant, one new section, a landing page for one audience) with a cheap test. Never recommend repositioning the company from its website alone.
+- Pricing plans: copy names, prices and limits exactly as written on a pricing page. Leave the list empty if plans aren't shown.
 
 ${WEBSITE_REVIEW_RULES}
 
@@ -117,6 +160,9 @@ ${STYLE_RULES}`;
 
 Pages we read:
 ${describeCoverage(sources)}
+
+Homepage hero:
+${describeHero(hero)}
 
 <sources>
 ${formatSources(sources)}
@@ -144,7 +190,8 @@ export function compactProfileForPrompt(profile: ProductProfile): string {
     fact("Business model", profile.businessModel),
     fact("Pricing", profile.pricing),
     `Capabilities: ${profile.capabilities.map((item) => item.value).join("; ") || "none listed"}`,
-    `Differentiators: ${profile.differentiators.map((item) => item.value).join("; ") || "none listed"}`,
+    `Potential differentiators (company claims, unvalidated): ${profile.differentiators.map((item) => item.value).join("; ") || "none listed"}`,
+    `Use cases: ${profile.useCases.map((item) => `${item.who}: ${item.workflow}`).join("; ") || "none listed"}`,
   ].join("\n");
 }
 
@@ -161,6 +208,8 @@ Rules for segments:
 - Confidence is "high" only when the website clearly targets the segment.
 - Keep adoption and purchase apart. "adoptionDrivers" are why they'd try it (a free tier, quick setup, open source). "purchaseTriggers" are what makes them pay: outgrowing a limit, a cost or risk they need gone, a capability only paid plans offer. Free access is never a reason to pay.
 - Segments must differ in who they are or why they buy, not just in wording.
+
+${EVIDENCE_LIMITS}
 
 ${EXTRACTION_RULES}
 

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/server/app-error";
 import type { ScrapedPage, ScrapeOptions } from "@/lib/server/extraction/firecrawl";
 import { scrapePage } from "@/lib/server/extraction/firecrawl";
-import { cleanMarkdown, extractHeadings, extractWebsite, selectSubpages } from "@/lib/server/extraction/website";
+import { cleanMarkdown, extractHeadings, extractWebsite } from "@/lib/server/extraction/website";
+import { selectPages } from "@/lib/server/extraction/discovery";
 import type { LookupFn } from "@/lib/server/url-safety";
 
 const publicDns: LookupFn = async () => [{ address: "93.184.216.34" }];
@@ -22,6 +23,7 @@ function page(overrides: Partial<ScrapedPage> = {}): ScrapedPage {
     links: ["https://acme.io/pricing", "https://acme.io/features", "https://acme.io/about", "https://acme.io/blog/post"],
     screenshotUrl: "https://cdn.firecrawl.dev/shot.png",
     warning: null,
+    scriptResult: null,
     ...overrides,
   };
 }
@@ -36,10 +38,10 @@ async function codeOf(promise: Promise<unknown>) {
   }
 }
 
-describe("selectSubpages", () => {
+describe("selectPages", () => {
   it("picks at most one pricing, features and about page on the same site", () => {
     expect(
-      selectSubpages("https://acme.io/", [
+      selectPages("https://acme.io/", [
         "https://acme.io/pricing",
         "https://www.acme.io/plans",
         "/features",
@@ -50,7 +52,7 @@ describe("selectSubpages", () => {
         "https://acme.io/brochure.pdf",
         "mailto:hi@acme.io",
         "https://acme.io:8080/features",
-      ]),
+      ].map(url => ({ url, linked: true })), 3).map(({ url, type }) => ({ url, type })),
     ).toEqual([
       { url: "https://acme.io/pricing", type: "pricing" },
       { url: "https://acme.io/features", type: "features" },
@@ -59,7 +61,7 @@ describe("selectSubpages", () => {
   });
 
   it("returns nothing when there are no relevant links", () => {
-    expect(selectSubpages("https://acme.io/", ["https://acme.io/blog", "https://twitter.com/acme"])).toEqual([]);
+    expect(selectPages("https://acme.io/", ["https://acme.io/blog", "https://twitter.com/acme"].map(url => ({ url, linked: true })), 3)).toEqual([]);
   });
 });
 

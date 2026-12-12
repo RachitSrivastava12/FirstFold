@@ -1,4 +1,4 @@
-import { ChevronDown, CircleCheck, FlaskConical, Info } from "lucide-react";
+import { ChevronDown, CircleCheck, FlaskConical, Info, MapPin } from "lucide-react";
 import { EvidenceToggle, type SourceMap } from "@/components/analysis/evidence";
 import { Label, SectionTitle } from "@/components/workspace/section-title";
 import type { FixPriority, WebsiteAssessment } from "@/lib/intelligence/schema";
@@ -32,8 +32,8 @@ function PriorityMark({ priority }: { priority: FixPriority }) {
 export function FixList({ fixes, sources }: { fixes: WebsiteAssessment["fixes"]; sources: SourceMap }) {
   return (
     <section aria-labelledby="fixes-title" className="min-w-0">
-      <SectionTitle id="fixes-title" description="Most important first. Open any fix to see what we saw, why it matters and how to check it.">
-        What to fix first
+      <SectionTitle id="fixes-title" description="Most important first. Each separates what we observed from the change worth testing.">
+        What to change first
       </SectionTitle>
 
       <details className="group/how mt-3 text-sm">
@@ -61,8 +61,8 @@ export function FixList({ fixes, sources }: { fixes: WebsiteAssessment["fixes"];
       {fixes.length === 0 ? (
         <p className="mt-4 flex items-start gap-3 rounded-[1.25rem] border border-sand-deep/80 bg-white px-5 py-4 leading-relaxed shadow-tile">
           <CircleCheck aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-leaf" />
-          We didn&apos;t find anything on the pages we read that clearly needs fixing. The health check above shows where
-          evidence was thin.
+          Nothing on the pages we read clearly needs changing, so we&apos;re not inventing fixes. The rows above show
+          where evidence was thin.
         </p>
       ) : (
         <ol className="mt-4 overflow-hidden rounded-[1.25rem] border border-sand-deep/80 bg-white shadow-tile">
@@ -80,13 +80,17 @@ export function FixList({ fixes, sources }: { fixes: WebsiteAssessment["fixes"];
                     {index + 1}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
-                    <PriorityMark priority={fix.priority} />
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <PriorityMark priority={fix.priority} />
+                      {fix.location ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-muted">
+                          <MapPin aria-hidden="true" className="size-3" />
+                          <span className="sr-only">Where: </span>
+                          {fix.location}
+                        </span>
+                      ) : null}
+                    </span>
                     <span className="font-semibold leading-snug text-pretty">{fix.title}</span>
-                    {fix.problem ? (
-                      <span className="line-clamp-2 text-sm leading-relaxed text-muted group-open/fix:line-clamp-none">
-                        {fix.problem}
-                      </span>
-                    ) : null}
                   </span>
                   <ChevronDown
                     aria-hidden="true"
@@ -96,14 +100,22 @@ export function FixList({ fixes, sources }: { fixes: WebsiteAssessment["fixes"];
 
                 <div className="flex flex-col gap-4 px-4 pb-5 sm:pr-5 sm:pl-[4.25rem]">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {fix.whyItMatters ? (
-                      <div>
-                        <Label>Why it matters</Label>
-                        <p className="mt-1.5 text-sm leading-relaxed text-pretty">{fix.whyItMatters}</p>
-                      </div>
-                    ) : null}
+                    <div className="flex flex-col gap-3">
+                      {fix.problem ? (
+                        <div>
+                          <Label>Observed</Label>
+                          <p className="mt-1.5 text-sm leading-relaxed text-pretty">{fix.problem}</p>
+                        </div>
+                      ) : null}
+                      {fix.whyItMatters ? (
+                        <div>
+                          <Label>Why it matters</Label>
+                          <p className="mt-1.5 text-sm leading-relaxed text-muted text-pretty">{fix.whyItMatters}</p>
+                        </div>
+                      ) : null}
+                    </div>
                     <div className="border-l-2 border-sun pl-3.5">
-                      <Label className="text-ink">What to try</Label>
+                      <Label className="text-ink">Change to test</Label>
                       <p className="mt-1.5 text-sm leading-relaxed font-medium text-pretty">{fix.suggestion}</p>
                     </div>
                   </div>
@@ -112,7 +124,7 @@ export function FixList({ fixes, sources }: { fixes: WebsiteAssessment["fixes"];
                     <p className="flex gap-2.5 rounded-xl bg-cream px-3.5 py-2.5 text-sm leading-relaxed">
                       <FlaskConical aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-scribble" />
                       <span>
-                        <span className="font-semibold">Check it before you commit: </span>
+                        <span className="font-semibold">How to validate: </span>
                         {fix.howToValidate}
                       </span>
                     </p>
@@ -139,11 +151,11 @@ export function Strengths({ strengths, sources }: { strengths: WebsiteAssessment
       ) : (
         <ul className="mt-4 flex flex-col divide-y divide-sand-deep/60 rounded-[1.25rem] bg-leaf-soft/45 px-5">
           {strengths.map((strength) => (
-            <li key={strength.title} className="flex gap-3 py-4">
+            <li key={strength.title} className="flex gap-3 py-3.5">
               <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-leaf" />
-              <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 flex-col gap-0.5">
                 <p className="font-semibold leading-snug">{strength.title}</p>
-                {strength.whyItMatters ? <p className="text-sm leading-relaxed text-muted">{strength.whyItMatters}</p> : null}
+                {strength.whyItMatters ? <p className="line-clamp-2 text-sm leading-relaxed text-muted">{strength.whyItMatters}</p> : null}
                 <EvidenceToggle evidence={strength.evidence} keys={strength.sources} sources={sources} />
               </div>
             </li>

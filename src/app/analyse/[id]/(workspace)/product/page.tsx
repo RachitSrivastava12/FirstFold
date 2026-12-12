@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ProductIntelligence } from "@/components/workspace/product/product-intelligence";
-import { PagesMeta } from "@/components/workspace/pages-meta";
+import { SourcesDrawer } from "@/components/workspace/sources-drawer";
 import { WorkspacePageUnavailable } from "@/components/workspace/page-unavailable";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
@@ -27,7 +27,7 @@ async function Content({ params }: { params: PageProps<"/analyse/[id]/product">[
         slug="product"
         websiteUrl={snapshot.normalizedUrl}
         domain={snapshot.domain}
-        meta={<PagesMeta count={snapshot.sources.length} />}
+        meta={<SourcesDrawer sources={snapshot.sources} coverage={snapshot.coverage} extractedAt={snapshot.homepage?.extractedAt ?? null} />}
       />
       {snapshot.profile ? <ProductIntelligence snapshot={snapshot} profile={snapshot.profile} /> : <WorkspacePageUnavailable />}
     </>

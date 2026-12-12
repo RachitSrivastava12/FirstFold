@@ -44,11 +44,20 @@ const PAGE_LABEL: Record<string, string> = {
   homepage: "Homepage",
   pricing: "Pricing",
   features: "Features",
+  use_cases: "Use cases",
+  customers: "Customers",
+  integrations: "Integrations",
+  docs: "Docs",
   about: "About",
+  faq: "FAQ",
 };
 
+export function pageTypeLabel(type: string): string {
+  return PAGE_LABEL[type] ?? type.replace(/_/g, " ");
+}
+
 export function sourceLabel(source: SourceView): string {
-  return PAGE_LABEL[source.pageType] ?? source.pageType;
+  return pageTypeLabel(source.pageType);
 }
 
 export function SourceChips({ keys, sources, className }: { keys: string[]; sources: SourceMap; className?: string }) {

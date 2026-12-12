@@ -3,9 +3,19 @@ import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import { canClaim, canRetry, deriveAnalysisState, initialStageRecords } from "@/lib/analysis/state";
 import type { AnalysisRecord } from "@/lib/analysis/types";
+import type { Coverage } from "@/lib/intelligence/coverage";
 import type { CustomerInsights } from "@/lib/intelligence/schema";
 import type { ExtractedSource } from "@/lib/server/extraction/website";
-import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, SavedProfile, StoredIntelligence } from "@/lib/server/store/types";
+import type {
+  AnalysisStore,
+  CreateAnalysisInput,
+  RateLimitResult,
+  ResearchKind,
+  ResearchRun,
+  ResearchUpdate,
+  SavedProfile,
+  StoredIntelligence,
+} from "@/lib/server/store/types";
 
 /**
  * In-process store with the same semantics as the Supabase one. Used by tests
@@ -18,13 +28,16 @@ type Entry = {
   ownerHash: string;
   record: AnalysisRecord;
   sources: ExtractedSource[];
+  coverage: Coverage | null;
   intelligence: StoredIntelligence;
+  research: Map<ResearchKind, ResearchRun & { leaseToken: string | null }>;
 };
 
 export class MemoryAnalysisStore implements AnalysisStore {
   readonly kind = "memory" as const;
   private readonly analyses = new Map<string, Entry>();
   private readonly counters = new Map<string, number>();
+  private readonly cache = new Map<string, { value: unknown; expiresAt: number }>();
 
   constructor(private readonly now: () => Date = () => new Date()) {}
 
@@ -59,7 +72,9 @@ export class MemoryAnalysisStore implements AnalysisStore {
         stages: initialStageRecords(),
       },
       sources: [],
+      coverage: null,
       intelligence: { profile: null, website: null, customers: null },
+      research: new Map(),
     });
     return { id, reused: false };
   }
@@ -128,8 +143,97 @@ export class MemoryAnalysisStore implements AnalysisStore {
     return true;
   }
 
-  async saveSources(id: string, sources: ExtractedSource[]) {
+  async saveSources(id: string, sources: ExtractedSource[], coverage?: Coverage) {
     this.entry(id).sources = structuredClone(sources);
+    if (coverage) this.entry(id).coverage = structuredClone(coverage);
+  }
+
+  async getCoverage(id: string) {
+    return structuredClone(this.entry(id).coverage);
+  }
+
+  async getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null> {
+    const run = this.entry(analysisId).research.get(kind);
+    if (!run) return null;
+    const { leaseToken: _token, ...rest } = run;
+    void _token;
+    return structuredClone(rest);
+  }
+
+  async startResearch(analysisId: string, kind: ResearchKind) {
+    const entry = this.entry(analysisId);
+    const existing = entry.research.get(kind);
+    if (existing && existing.status !== "failed") return false;
+    const now = this.now().toISOString();
+    entry.research.set(kind, {
+      analysisId,
+      kind,
+      status: "queued",
+      step: "plan",
+      stepAttempts: 0,
+      leaseExpiresAt: null,
+      leaseToken: null,
+      state: {},
+      result: null,
+      error: null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    });
+    return true;
+  }
+
+  async claimResearch(analysisId: string, kind: ResearchKind, leaseSeconds: number, maxAttempts: number) {
+    const run = this.entry(analysisId).research.get(kind);
+    if (!run || (run.status !== "queued" && run.status !== "running")) return null;
+    const now = this.now();
+    if (run.leaseExpiresAt && new Date(run.leaseExpiresAt).getTime() > now.getTime()) return null;
+    if (run.stepAttempts >= maxAttempts) {
+      Object.assign(run, {
+        status: "failed",
+        leaseToken: null,
+        leaseExpiresAt: null,
+        updatedAt: now.toISOString(),
+        error: { code: "internal", message: "Research step kept failing.", retryable: true },
+      });
+      return null;
+    }
+    const token = randomUUID();
+    Object.assign(run, {
+      status: "running",
+      stepAttempts: run.stepAttempts + 1,
+      leaseToken: token,
+      leaseExpiresAt: new Date(now.getTime() + leaseSeconds * 1000).toISOString(),
+      updatedAt: now.toISOString(),
+    });
+    return token;
+  }
+
+  async saveResearch(analysisId: string, kind: ResearchKind, token: string, update: ResearchUpdate) {
+    const run = this.entry(analysisId).research.get(kind);
+    if (!run || run.status !== "running" || run.leaseToken !== token || !run.leaseExpiresAt || new Date(run.leaseExpiresAt).getTime() <= this.now().getTime()) return false;
+    Object.assign(run, {
+      status: update.status,
+      step: update.step,
+      state: structuredClone(update.state),
+      result: structuredClone(update.result),
+      error: update.error,
+      stepAttempts: update.resetAttempts ? 0 : run.stepAttempts,
+      leaseToken: null,
+      leaseExpiresAt: null,
+      updatedAt: this.now().toISOString(),
+    });
+    return true;
+  }
+
+  async getCached(key: string) {
+    const hit = this.cache.get(key);
+    if (!hit || hit.expiresAt <= this.now().getTime()) return null;
+    return structuredClone(hit.value);
+  }
+
+  async putCached(key: string, value: unknown, ttlSeconds: number) {
+    if (ttlSeconds <= 0) return;
+    this.cache.set(key, { value: structuredClone(value), expiresAt: this.now().getTime() + ttlSeconds * 1000 });
   }
 
   async getSources(id: string) {

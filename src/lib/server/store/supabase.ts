@@ -9,10 +9,22 @@ import {
   type CustomerInsights,
   type LlmUsage,
 } from "@/lib/intelligence/schema";
+import { coverageSchema, type Coverage } from "@/lib/intelligence/coverage";
+import { heroSchema } from "@/lib/intelligence/hero";
+import { RESEARCH_STEPS, type ResearchStatus, type ResearchStep } from "@/lib/intelligence/prospects";
 import { AppError } from "@/lib/server/app-error";
 import type { SupabaseConfig } from "@/lib/server/env";
 import type { ExtractedSource, PageType } from "@/lib/server/extraction/website";
-import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, SavedProfile, StoredIntelligence } from "@/lib/server/store/types";
+import type {
+  AnalysisStore,
+  CreateAnalysisInput,
+  RateLimitResult,
+  ResearchKind,
+  ResearchRun,
+  ResearchUpdate,
+  SavedProfile,
+  StoredIntelligence,
+} from "@/lib/server/store/types";
 
 /**
  * Supabase-backed store. Uses the secret key (service_role), so it must only
@@ -54,6 +66,7 @@ type SourceRow = {
   status_code: number | null;
   screenshot_url: string | null;
   extracted_at: string;
+  hero?: unknown;
 };
 
 function toStageError(value: unknown): StageError | null {
@@ -72,6 +85,19 @@ function fail(operation: string, error: { message: string } | null): never {
 }
 
 const WEBSITE_MIGRATION = "20261213000000_website_assessment.sql";
+const RESEARCH_MIGRATION = "20261214000000_research.sql";
+
+/**
+ * True when a column, table or function from a newer migration isn't there
+ * yet (Postgres 42703/42P01/42883, PostgREST PGRST202/204/205).
+ */
+export function isMissingSchema(error: { code?: string; message?: string } | null, name: string): boolean {
+  return Boolean(
+    error &&
+      ["42703", "42P01", "42883", "PGRST202", "PGRST204", "PGRST205"].includes(error.code ?? "") &&
+      (error.message ?? "").includes(name),
+  );
+}
 
 /**
  * True when the website_assessment column hasn't been added yet (Postgres
@@ -184,7 +210,7 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     return data === true;
   }
 
-  async saveSources(id: string, sources: ExtractedSource[]) {
+  async saveSources(id: string, sources: ExtractedSource[], coverage?: Coverage) {
     const { error } = await this.db.from("website_sources").upsert(
       sources.map((source) => ({
         analysis_id: id,
@@ -199,21 +225,49 @@ export class SupabaseAnalysisStore implements AnalysisStore {
         status_code: source.statusCode,
         screenshot_url: source.screenshotUrl,
         extracted_at: source.extractedAt,
+        hero: source.hero ?? null,
       })),
       { onConflict: "analysis_id,source_key" },
     );
+    if (isMissingSchema(error, "hero") || /page_type_check/.test(error?.message ?? "")) {
+      fail("save sources", { message: `schema is out of date; apply supabase/migrations/${RESEARCH_MIGRATION}` });
+    }
     if (error) fail("save sources", error);
+    if (coverage) {
+      const update = await this.db.from("analyses").update({ coverage }).eq("id", id);
+      if (isMissingSchema(update.error, "coverage")) {
+        fail("save coverage", { message: `coverage column missing; apply supabase/migrations/${RESEARCH_MIGRATION}` });
+      }
+      if (update.error) fail("save coverage", update.error);
+    }
+  }
+
+  async getCoverage(id: string): Promise<Coverage | null> {
+    const { data, error } = await this.db.from("analyses").select("coverage").eq("id", id).maybeSingle<{ coverage: unknown }>();
+    if (isMissingSchema(error, "coverage")) return null;
+    if (error) fail("get coverage", error);
+    const parsed = coverageSchema.safeParse(data?.coverage);
+    return parsed.success ? parsed.data : null;
   }
 
   async getSources(id: string): Promise<ExtractedSource[]> {
-    const { data, error } = await this.db
-      .from("website_sources")
-      .select("source_key, url, page_type, title, description, headings, content, truncated, status_code, screenshot_url, extracted_at")
-      .eq("analysis_id", id)
-      .order("source_key")
-      .returns<SourceRow[]>();
+    const columns = "source_key, url, page_type, title, description, headings, content, truncated, status_code, screenshot_url, extracted_at";
+    const select = (withHero: boolean) =>
+      this.db
+        .from("website_sources")
+        .select(withHero ? `${columns}, hero` : columns)
+        .eq("analysis_id", id)
+        .order("source_key")
+        .returns<SourceRow[]>();
+    let { data, error } = await select(true);
+    if (isMissingSchema(error, "hero")) {
+      // Before the research migration, existing analyses stay readable.
+      console.error(`[store] website_sources.hero missing; apply supabase/migrations/${RESEARCH_MIGRATION}`);
+      ({ data, error } = await select(false));
+    }
     if (error) fail("get sources", error);
-    return (data ?? []).map((row) => ({
+    const rows = [...(data ?? [])].sort((a, b) => Number(a.source_key.slice(1)) - Number(b.source_key.slice(1)));
+    return rows.map((row) => ({
       key: row.source_key,
       url: row.url,
       pageType: row.page_type,
@@ -225,6 +279,7 @@ export class SupabaseAnalysisStore implements AnalysisStore {
       statusCode: row.status_code,
       screenshotUrl: row.screenshot_url,
       extractedAt: row.extracted_at,
+      hero: row.hero ? (heroSchema.safeParse(row.hero).data ?? null) : null,
     }));
   }
 
@@ -278,6 +333,103 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     }
     if (error) fail("get intelligence", error);
     return parseIntelligence(data);
+  }
+
+  async getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null> {
+    const { data, error } = await this.db
+      .from("research_runs")
+      .select("analysis_id, kind, status, step, step_attempts, lease_expires_at, state, result, error, created_at, updated_at")
+      .eq("analysis_id", analysisId)
+      .eq("kind", kind)
+      .maybeSingle<{
+        analysis_id: string;
+        kind: ResearchKind;
+        status: ResearchStatus;
+        step: ResearchStep;
+        step_attempts: number;
+        lease_expires_at: string | null;
+        state: unknown;
+        result: unknown;
+        error: unknown;
+        created_at: string;
+        updated_at: string;
+      }>();
+    if (isMissingSchema(error, "research_runs")) return null;
+    if (error) fail("get research", error);
+    if (!data) return null;
+    return {
+      analysisId: data.analysis_id,
+      kind: data.kind,
+      status: data.status,
+      step: (RESEARCH_STEPS as readonly string[]).includes(data.step) ? data.step : "plan",
+      stepAttempts: data.step_attempts,
+      leaseExpiresAt: data.lease_expires_at,
+      state: data.state && typeof data.state === "object" ? (data.state as Record<string, unknown>) : {},
+      result: data.result,
+      error: toStageError(data.error),
+      createdAt: data.created_at,
+      updatedAt: data.updated_at,
+    };
+  }
+
+  async startResearch(analysisId: string, kind: ResearchKind) {
+    const { data, error } = await this.db.rpc("start_research_run", { p_analysis_id: analysisId, p_kind: kind });
+    if (isMissingSchema(error, "start_research_run")) {
+      fail("start research", { message: `research tables missing; apply supabase/migrations/${RESEARCH_MIGRATION}` });
+    }
+    if (error) fail("start_research_run", error);
+    return data === true;
+  }
+
+  async claimResearch(analysisId: string, kind: ResearchKind, leaseSeconds: number, maxAttempts: number) {
+    const { data, error } = await this.db.rpc("claim_research_step", {
+      p_analysis_id: analysisId,
+      p_kind: kind,
+      p_lease_seconds: leaseSeconds,
+      p_max_attempts: maxAttempts,
+    });
+    if (error) fail("claim_research_step", error);
+    return typeof data === "string" ? data : null;
+  }
+
+  async saveResearch(analysisId: string, kind: ResearchKind, token: string, update: ResearchUpdate) {
+    const { data, error } = await this.db.rpc("save_research_step", {
+      p_analysis_id: analysisId,
+      p_kind: kind,
+      p_token: token,
+      p_status: update.status,
+      p_step: update.step,
+      p_state: update.state,
+      p_result: update.result ?? null,
+      p_result_version: update.resultVersion,
+      p_error: update.error,
+      p_reset_attempts: update.resetAttempts,
+    });
+    if (error) fail("save_research_step", error);
+    return data === true;
+  }
+
+  async getCached(key: string): Promise<unknown | null> {
+    const { data, error } = await this.db
+      .from("research_cache")
+      .select("value")
+      .eq("key", key)
+      .gt("expires_at", new Date().toISOString())
+      .maybeSingle<{ value: unknown }>();
+    // The cache is an optimisation: a failed read is a miss.
+    if (error) {
+      if (!isMissingSchema(error, "research_cache")) console.error("[store] research cache read failed", error.code);
+      return null;
+    }
+    return data?.value ?? null;
+  }
+
+  async putCached(key: string, value: unknown, ttlSeconds: number) {
+    if (ttlSeconds <= 0) return;
+    const { error } = await this.db
+      .from("research_cache")
+      .upsert({ key, value, expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString() }, { onConflict: "key" });
+    if (error && !isMissingSchema(error, "research_cache")) console.error("[store] research cache write failed", error.code);
   }
 
   async consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult> {

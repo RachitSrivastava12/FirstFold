@@ -1,6 +1,8 @@
 import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import type { AnalysisRecord } from "@/lib/analysis/types";
+import type { Coverage } from "@/lib/intelligence/coverage";
+import type { ResearchStatus, ResearchStep } from "@/lib/intelligence/prospects";
 import type { CustomerInsights, LlmUsage, ProductProfile, WebsiteAssessment } from "@/lib/intelligence/schema";
 import type { ExtractedSource } from "@/lib/server/extraction/website";
 
@@ -27,6 +29,34 @@ export type SavedProfile = {
 };
 
 export type RateLimitResult = { allowed: boolean; retryAfterSeconds: number };
+
+export type ResearchKind = "prospects" | "market";
+
+/** One research run as stored. `state` and `result` are validated by the research module on read. */
+export type ResearchRun = {
+  analysisId: string;
+  kind: ResearchKind;
+  status: ResearchStatus;
+  step: ResearchStep;
+  stepAttempts: number;
+  leaseExpiresAt: string | null;
+  state: Record<string, unknown>;
+  result: unknown;
+  error: StageError | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ResearchUpdate = {
+  status: "queued" | "completed" | "failed";
+  step: ResearchStep;
+  state: Record<string, unknown>;
+  result: unknown;
+  resultVersion: number | null;
+  error: StageError | null;
+  /** True when the step made progress, so its retry counter starts again. */
+  resetAttempts: boolean;
+};
 
 /**
  * Persistence for the analysis pipeline. Every read that leaves the server
@@ -59,12 +89,28 @@ export interface AnalysisStore {
   /** Moves a retryable failed stage back to pending. */
   retryStage(id: string, stage: StageId, maxAttempts: number): Promise<boolean>;
 
-  saveSources(id: string, sources: ExtractedSource[]): Promise<void>;
+  saveSources(id: string, sources: ExtractedSource[], coverage?: Coverage): Promise<void>;
+  /** Null for analyses made before coverage was recorded. */
+  getCoverage(id: string): Promise<Coverage | null>;
   getSources(id: string): Promise<ExtractedSource[]>;
 
   saveProfile(id: string, data: SavedProfile): Promise<void>;
   saveCustomers(id: string, data: { customers: CustomerInsights; usage: LlmUsage }): Promise<void>;
   getIntelligence(id: string): Promise<StoredIntelligence>;
+
+  /* Research. Callers must have read the analysis with getForOwner first. */
+
+  getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null>;
+  /** Creates a run, or resets a failed one. False when a run already exists. */
+  startResearch(analysisId: string, kind: ResearchKind): Promise<boolean>;
+  /** Leases the current step; returns a token, or null. Marks the run failed when attempts are used up. */
+  claimResearch(analysisId: string, kind: ResearchKind, leaseSeconds: number, maxAttempts: number): Promise<string | null>;
+  /** Saves a step outcome if `token` still holds the lease. */
+  saveResearch(analysisId: string, kind: ResearchKind, token: string, update: ResearchUpdate): Promise<boolean>;
+
+  /** Shared cache of public web data. Never owner data. */
+  getCached(key: string): Promise<unknown | null>;
+  putCached(key: string, value: unknown, ttlSeconds: number): Promise<void>;
 
   /** Fixed-window counter shared across serverless instances. */
   consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult>;

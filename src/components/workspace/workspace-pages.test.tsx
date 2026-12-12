@@ -1,75 +1,54 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CustomerDiscovery } from "@/components/workspace/customers/customer-discovery";
+import { CustomerDiscovery, prospectsCsv } from "@/components/workspace/customers/customer-discovery";
 import { ProductIntelligence } from "@/components/workspace/product/product-intelligence";
 import { UpcomingSection } from "@/components/workspace/upcoming-section";
-import { fixtureCustomers, fixtureProfile, fixtureSnapshot } from "@/test/fixtures";
+import { fixtureProfile, fixtureProspect, fixtureSnapshot } from "@/test/fixtures";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 afterEach(cleanup);
 
 describe("Product Intelligence", () => {
-  it("shows the profile with each claim's basis and evidence", () => {
+  it("leads with core value and keeps the factual profile expandable", () => {
     render(<ProductIntelligence snapshot={fixtureSnapshot()} profile={fixtureProfile} />);
-    expect(screen.getByText("Tidyshift")).toBeTruthy();
-    expect(screen.getByText("Lead with the Square POS integration.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Rotas done before the lunch rush." })).toBeTruthy();
+    expect(screen.getByText("Factual product profile")).toBeTruthy();
     expect(screen.getAllByText("On your site").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Our reading").length).toBeGreaterThan(0);
-    // Unknowns are stated, not filled in.
-    expect(screen.getAllByText("Not stated on the pages we read.")).toHaveLength(2);
-    expect(screen.getByText(/don't claim a clear differentiator/)).toBeTruthy();
   });
 });
 
 describe("Customer Discovery", () => {
-  it("frames segments as hypotheses and keeps real prospects separate", () => {
+  it("does not start research on navigation", () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
     render(<CustomerDiscovery snapshot={fixtureSnapshot()} />);
-    expect(screen.getByRole("heading", { name: "Customer hypotheses" }).parentElement?.textContent).toMatch(/not leads/);
-    const prospects = screen.getByRole("heading", { name: "Real prospects" }).closest("section") as HTMLElement;
-    expect(prospects.textContent).toMatch(/Not available yet/);
-    expect(prospects.textContent).toMatch(/won't make any up/);
+    expect(screen.getByRole("button", { name: "Discover customers" })).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockRestore();
   });
-
-  it("explores one hypothesis at a time with an accessible tab list", async () => {
+  it("does not advance a saved run on navigation", () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const research = { status: "queued" as const, step: "read" as const, startedAt: "2026-12-12T00:00:00Z", updatedAt: "2026-12-12T00:00:00Z", progress: { queries: 2, candidates: 2, pagesRead: 1, pagesPlanned: 4 }, result: null, error: null };
+    render(<CustomerDiscovery snapshot={fixtureSnapshot({ research })} />);
+    expect(screen.getByRole("button", { name: "Resume research" })).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockRestore();
+  });
+  it("filters prospects, opens evidence details and exports quoted CSV fields", async () => {
     const user = userEvent.setup();
-    render(<CustomerDiscovery snapshot={fixtureSnapshot()} />);
-    const tabs = screen.getAllByRole("tab");
-    expect(tabs).toHaveLength(2);
-    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
-    const panel = screen.getByRole("tabpanel");
-    expect(within(panel).getByText("Why they'd try it")).toBeTruthy();
-    expect(within(panel).getByText("Opening another location")).toBeTruthy();
-
-    tabs[0].focus();
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getAllByRole("tab")[1].getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(screen.getAllByRole("tab")[1]);
-    expect(within(screen.getByRole("tabpanel")).getByRole("heading", { name: "Restaurant groups moving off spreadsheets" })).toBeTruthy();
-  });
-
-  it("shows older analyses' single motivation list honestly", () => {
-    const legacy = {
-      ...fixtureCustomers,
-      segments: [{ ...fixtureCustomers.segments[0], adoptionDrivers: [], purchaseTriggers: [], buyingMotivations: ["Save time"] }],
-    };
-    render(<CustomerDiscovery snapshot={fixtureSnapshot({ customers: legacy })} />);
-    expect(screen.getByText("What motivates them")).toBeTruthy();
-    expect(screen.queryByText("What would make them pay")).toBeNull();
-  });
-
-  it("explains a failed customer stage and links back to retry it", () => {
-    const snapshot = fixtureSnapshot({ status: "failed", customers: null });
-    snapshot.stages = snapshot.stages.map((stage) =>
-      stage.id === "identify_customers"
-        ? { ...stage, status: "failed", error: { code: "provider_quota", message: "Try again tomorrow.", retryable: true } }
-        : stage,
-    );
-    render(<CustomerDiscovery snapshot={snapshot} />);
-    expect(screen.getByText(/Try again tomorrow. Your website analysis and product profile are unaffected./)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Retry on the analysis page/ }).getAttribute("href")).toBe(`/analyse/${snapshot.id}`);
-    expect(screen.queryByRole("tab")).toBeNull();
+    const second = { ...fixtureProspect, domain: "restaurant.example", companyName: "Restaurant Group", segment: "Restaurant groups moving off spreadsheets", fit: "strong" as const };
+    const research = { status: "completed" as const, step: "done" as const, startedAt: "2026-12-12T00:00:00Z", updatedAt: "2026-12-12T00:00:00Z", progress: { queries: 2, candidates: 2, pagesRead: 2, pagesPlanned: 2 }, error: null, result: { version: 1, generatedAt: "2026-12-12T00:00:00Z", completeness: "complete" as const, segments: [], prospects: [fixtureProspect, second], stats: { queries: 2, searchResults: 2, candidates: 2, pagesRead: 2, discarded: {} }, limitations: [], usage: { searchCredits: 4, scrapeCredits: 2, llmCalls: 2, llmTokens: 100 } } };
+    render(<CustomerDiscovery snapshot={fixtureSnapshot({ research })} />);
+    expect(screen.getAllByRole("button", { name: "View details" })).toHaveLength(2);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Filter by fit" }), "strong");
+    expect(screen.getAllByRole("button", { name: "View details" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "View details" }));
+    expect(screen.getByText("Operations manager")).toBeTruthy();
+    expect(screen.getByText(/Our managers schedule weekly shifts and staff swaps online/)).toBeTruthy();
+    expect(prospectsCsv([fixtureProspect])).toContain('"https://cafeco.example/operations"');
+    expect(prospectsCsv([fixtureProspect])).toContain('"CafeCo"');
+    expect(prospectsCsv([{ ...fixtureProspect, companyName: "=2+2" }])).toContain('"\'=2+2"');
   });
 });
 

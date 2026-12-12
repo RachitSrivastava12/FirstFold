@@ -30,14 +30,14 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSection[] = [
     slug: "product",
     label: "Product Intelligence",
     shortLabel: "Product",
-    question: "What is your positioning and competitive advantage?",
+    question: "What does your product enable, and what should you test?",
     status: "available",
   },
   {
     slug: "customers",
     label: "Customer Discovery",
     shortLabel: "Customers",
-    question: "Who are your potential customers?",
+    question: "Which companies show a relevant workflow?",
     status: "available",
   },
   {

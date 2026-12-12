@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Maximize2 } from "lucide-react";
+import { Drawer } from "@/components/workspace/drawer";
 import { signedUrlExpiry } from "@/lib/workspace/format";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +38,7 @@ export function HomepagePreview({
   fallback: ReactNode;
 }) {
   const [missing, setMissing] = useState<Missing | null>(screenshotUrl ? null : "none");
+  const [expanded, setExpanded] = useState(false);
   const image = useRef<HTMLImageElement>(null);
 
   // An image that failed before hydration never fires onError for React.
@@ -62,18 +65,30 @@ export function HomepagePreview({
           </span>
         </div>
         {showImage ? (
-          // Signed, short-lived Firecrawl URL; next/image would re-host it through our server.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            ref={image}
-            src={screenshotUrl ?? undefined}
-            alt={`Screenshot of the ${domain} homepage, top of the page`}
-            width={1280}
-            height={800}
-            referrerPolicy="no-referrer"
-            onError={(event) => setMissing(reasonFor(event.currentTarget.src))}
-            className="block aspect-[16/10] w-full bg-sand/40 object-cover object-top"
-          />
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            aria-haspopup="dialog"
+            className="group relative block w-full cursor-zoom-in"
+          >
+            {/* Signed, short-lived Firecrawl URL; next/image would re-host it through our server. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              ref={image}
+              src={screenshotUrl ?? undefined}
+              alt={`Screenshot of the ${domain} homepage, top of the page`}
+              width={1280}
+              height={800}
+              referrerPolicy="no-referrer"
+              onError={(event) => setMissing(reasonFor(event.currentTarget.src))}
+              className="block aspect-[16/10] w-full bg-sand/40 object-cover object-top"
+            />
+            <span className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-full bg-ink/80 px-2.5 py-1 text-xs font-medium text-cream opacity-90 transition-opacity group-hover:opacity-100">
+              <Maximize2 aria-hidden="true" className="size-3" />
+              Expand
+              <span className="sr-only"> screenshot</span>
+            </span>
+          </button>
         ) : (
           <div className={cn("flex aspect-[16/10] w-full flex-col justify-center bg-cream/60 px-6 py-6 sm:px-10")}>
             {fallback}
@@ -81,6 +96,19 @@ export function HomepagePreview({
         )}
       </div>
       <figcaption className="mt-2.5 px-1 text-xs leading-relaxed text-muted">{showImage ? caption : FALLBACK_CAPTION[missing ?? "failed"]}</figcaption>
+      {showImage ? (
+        <Drawer open={expanded} onClose={() => setExpanded(false)} title={`${domain} homepage`} description={caption} side="center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={screenshotUrl ?? undefined}
+            alt={`Screenshot of the ${domain} homepage, top of the page, full size`}
+            width={1280}
+            height={800}
+            referrerPolicy="no-referrer"
+            className="mx-auto block h-auto w-full max-w-[1280px] rounded-lg border border-sand-deep"
+          />
+        </Drawer>
+      ) : null}
     </figure>
   );
 }

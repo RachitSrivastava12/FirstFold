@@ -113,5 +113,28 @@ export function getLimits() {
     globalDaily: readInt("ANALYSIS_LIMIT_GLOBAL_DAILY", 200, 1, 1_000_000),
     /** Re-submitting the same URL within this window reopens the existing analysis. */
     dedupeWindowSeconds: readInt("ANALYSIS_DEDUPE_WINDOW_SECONDS", 600, 0, 86_400),
+    /** Pages read besides the homepage (1 Firecrawl credit each, plus 1 for the site map). */
+    websiteMaxSubpages: readInt("WEBSITE_MAX_SUBPAGES", 6, 0, 10),
+  };
+}
+
+/**
+ * Budgets for one prospect research run. Defaults keep a run under ~30
+ * Firecrawl credits (search: 2 credits per 10 results; scrape: 1 per page)
+ * and 3 to 4 model calls.
+ */
+export function getResearchLimits() {
+  return {
+    maxQueries: readInt("RESEARCH_MAX_QUERIES", 6, 1, 12),
+    resultsPerQuery: readInt("RESEARCH_RESULTS_PER_QUERY", 8, 3, 10),
+    maxCandidates: readInt("RESEARCH_MAX_CANDIDATES", 8, 1, 16),
+    maxPages: readInt("RESEARCH_MAX_PAGES", 14, 1, 30),
+    maxProspects: readInt("RESEARCH_MAX_PROSPECTS", 10, 1, 10),
+    /** Research runs per browser session per day. */
+    perSessionDaily: readInt("RESEARCH_LIMIT_PER_SESSION_DAILY", 5, 1, 100),
+    /** Research runs across the deployment per day: the hard cost ceiling. */
+    globalDaily: readInt("RESEARCH_LIMIT_GLOBAL_DAILY", 30, 1, 10_000),
+    /** Reuse search results and page reads for this long (public web data, shared across analyses). */
+    cacheTtlSeconds: readInt("RESEARCH_CACHE_TTL_SECONDS", 7 * 86_400, 0, 30 * 86_400),
   };
 }

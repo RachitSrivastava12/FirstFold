@@ -20,8 +20,13 @@ import { z } from "zod";
  * - 2: adds the website assessment (stored next to the profile), moves website
  *   critique out of the profile, and splits customer motivations into
  *   adoption drivers and purchase triggers.
+ * - 3: hero copy comes from the rendered page (not the model); adds the
+ *   "differentiation" health dimension, fix location and dimension, product
+ *   use cases, monetisation features, underserved use cases, positioning
+ *   experiments (replacing the single recommendation), company claims and a
+ *   structured pricing table. Version 1 and 2 rows parse through defaults.
  */
-export const PROFILE_SCHEMA_VERSION = 2;
+export const PROFILE_SCHEMA_VERSION = 3;
 
 /* ----------------------------------------------------------------------------
  * Model output schemas
@@ -67,7 +72,83 @@ export const productProfileOutputSchema = z.object({
   businessModel: factOut.describe("How the product appears to make money (subscription, usage-based, services, ...)."),
   pricing: factOut.describe("Pricing exactly as shown on the website. Unknown if no pricing is shown."),
   currentPositioning: factOut.describe("How the product positions itself against alternatives today."),
-  differentiators: z.array(itemOut).describe("Up to 5 differentiators the website itself claims or shows."),
+  differentiators: z
+    .array(itemOut)
+    .describe(
+      "Up to 5 potential differentiators the website claims or shows. These are what the company says sets it apart; you have not researched competitors, so never call one unique, rare, massive or decisive.",
+    ),
+  companyClaims: z
+    .array(
+      z.object({
+        claim: z.string().describe("What the company says about itself, attributed: e.g. 'SendURL says links never expire'."),
+        kind: z.enum(["performance", "reliability", "security", "scale", "social_proof", "other"]),
+        evidence: evidenceOut,
+        sources: sourceIdsOut,
+      }),
+    )
+    .describe("Up to 5 measurable or verifiable claims the company makes (uptime, speed, customer counts, compliance). These are claims, not verified facts."),
+  useCases: z
+    .array(
+      z.object({
+        workflow: z.string().describe("A concrete job someone does with the product, e.g. 'Create tracked links for each client campaign from a script'."),
+        who: z.string().describe("Who does this job (role and situation)."),
+        capabilities: z.array(z.string()).describe("Up to 3 capabilities from the website that make it possible."),
+        outcome: z.string().describe("What problem it removes or what it makes possible, in one sentence."),
+        basis: z.enum(["observed", "inferred"]).describe("observed: the website describes this use. inferred: the capabilities suggest it."),
+        evidence: evidenceOut,
+        sources: sourceIdsOut,
+      }),
+    )
+    .describe("Up to 5 primary use cases, most important first."),
+  adoptionDrivers: z
+    .array(itemOut)
+    .describe("Up to 4 reasons someone would start using the product (free tier, no sign-up, quick setup, integrations). Not reasons to pay."),
+  monetisationFeatures: z
+    .array(
+      z.object({
+        feature: z.string().describe("A capability on the website."),
+        whyPay: z.string().describe("Why a customer might pay for it: a hypothesis, one sentence."),
+        onPaidPlan: z.enum(["yes", "no", "unclear"]).describe("Whether the pages show it is part of a paid plan."),
+        evidence: evidenceOut,
+        sources: sourceIdsOut,
+      }),
+    )
+    .describe("Up to 4 features that could support monetisation."),
+  underservedUseCases: z
+    .array(
+      z.object({
+        useCase: z.string().describe("A use the product's capabilities support but the pages barely address."),
+        why: z.string().describe("What on the pages suggests it is supported but under-explained."),
+        audience: z.string().describe("Who would care."),
+        howToValidate: z.string().describe("A cheap way to check demand."),
+        sources: sourceIdsOut,
+      }),
+    )
+    .describe("Up to 3 potentially underserved use cases. Hypotheses. Empty if none stand out."),
+  positioningExperiments: z
+    .array(
+      z.object({
+        hypothesis: z.string().describe("What you believe, e.g. 'Agencies would respond to messaging about per-client reporting'."),
+        change: z.string().describe("A specific, reversible change: a headline variant, a new section, a landing page for one audience. Never a company-wide repositioning."),
+        where: z.string().describe("Which page or section, e.g. 'Homepage hero' or 'New /agencies page'."),
+        audience: z.string().describe("Who it targets."),
+        howToTest: z.string().describe("A cheap test the founder can run this month."),
+        successSignal: z.string().describe("What would show it worked, without predicting numbers."),
+        sources: sourceIdsOut,
+      }),
+    )
+    .describe("1 to 3 positioning experiments. Small and reversible; grounded in the website."),
+  pricingPlans: z
+    .array(
+      z.object({
+        name: z.string().describe("Plan name exactly as written."),
+        price: z.string().describe("Price exactly as written, e.g. '$19' or 'Custom'. Empty if not shown."),
+        period: z.string().describe("Billing period as written, e.g. 'per month'. Empty if not shown."),
+        highlights: z.array(z.string()).describe("Up to 4 short limits or inclusions as written, e.g. '1,000 links'."),
+        sources: sourceIdsOut,
+      }),
+    )
+    .describe("Every plan shown on a pricing page, in page order. Empty if no plans are shown. Copy names and prices exactly."),
   callsToAction: z
     .array(
       z.object({
@@ -83,14 +164,6 @@ export const productProfileOutputSchema = z.object({
     .describe(
       "Up to 5 things a prospective customer would want to know that the provided pages do not make clear. Only the provided pages were read, so never claim something is absent from the whole website.",
     ),
-  positioningRecommendation: z.object({
-    recommendation: z
-      .string()
-      .describe("One specific, actionable change to the positioning: who it's for, what it replaces, or why it wins. Not a cosmetic or copy-detail fix."),
-    rationale: z.string().describe("Why, grounded in what the website says."),
-    howToValidate: z.string().describe("A cheap way for the founder to check this before committing."),
-    sources: sourceIdsOut,
-  }),
   uncertainties: z.array(z.string()).describe("Up to 5 assumptions or uncertainties in this analysis."),
 });
 
@@ -100,6 +173,7 @@ export const HEALTH_DIMENSIONS = [
   "messaging_clarity",
   "audience_clarity",
   "value_proposition",
+  "differentiation",
   "cta_clarity",
   "trust_credibility",
   "pricing_clarity",
@@ -112,11 +186,6 @@ export type HealthStatus = (typeof HEALTH_STATUSES)[number];
 export const FIX_PRIORITIES = ["high", "medium", "low"] as const;
 export type FixPriority = (typeof FIX_PRIORITIES)[number];
 
-const verbatimOut = z.object({
-  text: z.string().describe("Copied character-for-character from the cited source. Empty string if you can't identify it."),
-  sources: sourceIdsOut,
-});
-
 const rewriteOut = z.object({
   verdict: z
     .enum(["keep", "revise", "insufficient_evidence"])
@@ -128,19 +197,16 @@ const rewriteOut = z.object({
 /** The homepage as a first-time visitor experiences it. Produced in the same call as the product profile. */
 export const websiteAssessmentOutputSchema = z.object({
   firstImpression: z.object({
-    headline: verbatimOut.describe("The homepage's main headline (usually the first H1)."),
-    subheadline: verbatimOut.describe("The sentence directly supporting the headline."),
-    primaryCta: verbatimOut.describe("The main call-to-action button label in the hero."),
     summary: z
       .string()
-      .describe("One or two sentences: what a first-time visitor understands within five seconds, and what stays unclear."),
+      .describe("One sentence, under 30 words: what a first-time visitor understands within five seconds from the hero."),
   }),
   health: z
     .array(
       z.object({
         dimension: z.enum(HEALTH_DIMENSIONS),
         status: z.enum(HEALTH_STATUSES),
-        finding: z.string().describe("One sentence explaining the status, specific to this website."),
+        finding: z.string().describe("One sentence, under 25 words, specific to this website."),
         evidence: evidenceOut,
         sources: sourceIdsOut,
       }),
@@ -150,6 +216,7 @@ export const websiteAssessmentOutputSchema = z.object({
     .array(
       z.object({
         title: z.string().describe("What works, in under 8 words."),
+        dimension: z.enum(HEALTH_DIMENSIONS),
         whyItMatters: z.string().describe("One sentence on why it helps a prospective customer decide."),
         evidence: evidenceOut,
         sources: sourceIdsOut,
@@ -161,9 +228,11 @@ export const websiteAssessmentOutputSchema = z.object({
       z.object({
         title: z.string().describe("An imperative, specific action in under 10 words."),
         priority: z.enum(FIX_PRIORITIES),
-        problem: z.string().describe("What you observed, in one sentence."),
+        dimension: z.enum(HEALTH_DIMENSIONS).describe("The health dimension this fix improves."),
+        location: z.string().describe("Where the issue occurs, e.g. 'Homepage hero', 'Pricing page, plan table'."),
+        problem: z.string().describe("The issue you observed on the page, in one sentence. A fact about the page, not a guess about visitors."),
         whyItMatters: z.string().describe("Why it could cost customers, in one sentence. Never cite a percentage or measured outcome."),
-        suggestion: z.string().describe("The concrete change to make."),
+        suggestion: z.string().describe("The concrete change to try (an experiment, not a guaranteed win)."),
         howToValidate: z.string().describe("A cheap way to check this change works before committing."),
         evidence: evidenceOut,
         sources: sourceIdsOut,
@@ -258,6 +327,86 @@ export const productProfileSchema = z.object({
   pricing: factSchema,
   currentPositioning: factSchema,
   differentiators: z.array(itemSchema).max(5),
+  companyClaims: z
+    .array(
+      z.object({
+        claim: z.string().max(400),
+        kind: z.enum(["performance", "reliability", "security", "scale", "social_proof", "other"]),
+        evidence: z.string().max(600).nullable(),
+        sources: sourceIds,
+        verified: z.boolean(),
+      }),
+    )
+    .max(5)
+    .default([]),
+  useCases: z
+    .array(
+      z.object({
+        workflow: z.string().min(1).max(300),
+        who: z.string().max(200),
+        capabilities: z.array(z.string().max(120)).max(3),
+        outcome: z.string().max(400),
+        basis: z.enum(["observed", "inferred"]),
+        evidence: z.string().max(600).nullable(),
+        sources: sourceIds,
+        verified: z.boolean(),
+      }),
+    )
+    .max(5)
+    .default([]),
+  adoptionDrivers: z.array(itemSchema).max(4).default([]),
+  monetisationFeatures: z
+    .array(
+      z.object({
+        feature: z.string().min(1).max(200),
+        whyPay: z.string().max(400),
+        onPaidPlan: z.enum(["yes", "no", "unclear"]),
+        evidence: z.string().max(600).nullable(),
+        sources: sourceIds,
+        verified: z.boolean(),
+      }),
+    )
+    .max(4)
+    .default([]),
+  underservedUseCases: z
+    .array(
+      z.object({
+        useCase: z.string().min(1).max(300),
+        why: z.string().max(500),
+        audience: z.string().max(200),
+        howToValidate: z.string().max(400),
+        sources: sourceIds,
+      }),
+    )
+    .max(3)
+    .default([]),
+  positioningExperiments: z
+    .array(
+      z.object({
+        hypothesis: z.string().min(1).max(400),
+        change: z.string().min(1).max(500),
+        where: z.string().max(160),
+        audience: z.string().max(200),
+        howToTest: z.string().max(500),
+        successSignal: z.string().max(300),
+        sources: sourceIds,
+      }),
+    )
+    .max(3)
+    .default([]),
+  /** Only plans whose name and price were found on the cited page. */
+  pricingPlans: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(80),
+        price: z.string().max(60).nullable(),
+        period: z.string().max(60).nullable(),
+        highlights: z.array(z.string().max(120)).max(4),
+        sources: sourceIds,
+      }),
+    )
+    .max(8)
+    .default([]),
   callsToAction: z
     .array(
       z.object({
@@ -286,12 +435,16 @@ export const productProfileSchema = z.object({
     .max(4)
     .default([]),
   missingInformation: z.array(z.string().max(400)).max(6),
-  positioningRecommendation: z.object({
-    recommendation: z.string().min(1).max(800),
-    rationale: z.string().max(1200),
-    howToValidate: z.string().max(800),
-    sources: sourceIds,
-  }),
+  /** Versions 1 and 2 only; replaced by positioning experiments. */
+  positioningRecommendation: z
+    .object({
+      recommendation: z.string().min(1).max(800),
+      rationale: z.string().max(1200),
+      howToValidate: z.string().max(800),
+      sources: sourceIds,
+    })
+    .nullable()
+    .default(null),
   uncertainties: z.array(z.string().max(400)).max(5),
 });
 export type ProductProfile = z.infer<typeof productProfileSchema>;
@@ -343,9 +496,10 @@ const quoted = {
 
 export const websiteAssessmentSchema = z.object({
   firstImpression: z.object({
-    headline: verbatimSchema.nullable(),
-    subheadline: verbatimSchema.nullable(),
-    primaryCta: verbatimSchema.nullable(),
+    /** Version 2 only (model-identified, unreliable). From version 3 the hero comes from the rendered page. */
+    headline: verbatimSchema.nullable().default(null),
+    subheadline: verbatimSchema.nullable().default(null),
+    primaryCta: verbatimSchema.nullable().default(null),
     summary: z.string().max(800),
   }),
   health: z
@@ -357,13 +511,26 @@ export const websiteAssessmentSchema = z.object({
         ...quoted,
       }),
     )
-    .length(HEALTH_DIMENSIONS.length),
-  strengths: z.array(z.object({ title: z.string().min(1).max(200), whyItMatters: z.string().max(600), ...quoted })).max(3),
+    // Version 2 had six dimensions (no differentiation).
+    .min(HEALTH_DIMENSIONS.length - 1)
+    .max(HEALTH_DIMENSIONS.length),
+  strengths: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(200),
+        dimension: z.enum(HEALTH_DIMENSIONS).nullable().default(null),
+        whyItMatters: z.string().max(600),
+        ...quoted,
+      }),
+    )
+    .max(3),
   fixes: z
     .array(
       z.object({
         title: z.string().min(1).max(200),
         priority: z.enum(FIX_PRIORITIES),
+        dimension: z.enum(HEALTH_DIMENSIONS).nullable().default(null),
+        location: z.string().max(160).default(""),
         problem: z.string().max(600),
         whyItMatters: z.string().max(600),
         suggestion: z.string().min(1).max(800),

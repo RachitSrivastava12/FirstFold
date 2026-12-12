@@ -1,223 +1,202 @@
 import type { ReactNode } from "react";
-import { FlaskConical, Lightbulb } from "lucide-react";
-import { BasisLabel, ClaimMeta, EvidenceToggle, SourceChips, toSourceMap, type SourceMap } from "@/components/analysis/evidence";
-import { Label, SectionTitle } from "@/components/workspace/section-title";
-import { CaveatList, SourcesPanel } from "@/components/workspace/sources-panel";
+import { ClaimMeta, EvidenceToggle, toSourceMap, type SourceMap } from "@/components/analysis/evidence";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
-import type { Fact, Item, ProductProfile } from "@/lib/intelligence/schema";
-import { cn } from "@/lib/utils";
+import type { Fact, ProductProfile } from "@/lib/intelligence/schema";
 
-/**
- * Product Intelligence: the verified product profile, organised around
- * positioning. Each claim carries its basis and, on demand, its evidence.
- */
-export function ProductIntelligence({ snapshot, profile }: { snapshot: AnalysisSnapshot; profile: ProductProfile }) {
+type ProductProps = { snapshot: AnalysisSnapshot; profile: ProductProfile };
+
+export function ProductIntelligence({ snapshot, profile }: ProductProps) {
   const sources = toSourceMap(snapshot.sources);
-  const recommendation = profile.positioningRecommendation;
+  const unknowns = [...new Set([...profile.missingInformation, ...profile.uncertainties])].slice(0, 5);
 
   return (
-    <div className="workspace-container py-8 sm:py-10">
-      <section aria-labelledby="identity-title" className="max-w-3xl">
-        <h2 id="identity-title" className="sr-only">
-          The product
-        </h2>
-        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="font-display text-[clamp(1.6rem,3.2vw,2.1rem)] leading-tight font-bold tracking-[-0.03em]">
-            {profile.productName.value ?? snapshot.domain}
-          </span>
-          {profile.category.value ? <span className="text-muted">{profile.category.value}</span> : null}
-        </p>
-        {profile.description.value ? (
-          <p className="mt-3 text-lg leading-relaxed text-pretty">{profile.description.value}</p>
-        ) : null}
-        <ClaimMeta
-          basis={profile.description.basis}
-          evidence={profile.description.evidence}
-          keys={profile.description.sources}
-          sources={sources}
-          className="mt-2"
-        />
-      </section>
-
-      <section aria-labelledby="positioning-title" className="mt-12">
-        <SectionTitle id="positioning-title">Positioning today</SectionTitle>
-        <dl className="mt-5 grid overflow-hidden rounded-[1.25rem] border border-sand-deep/80 bg-white shadow-tile md:grid-cols-2">
-          <FactCell label="The problem it solves" fact={profile.primaryProblem} sources={sources} />
-          <FactCell label="Who it's for" fact={profile.targetAudience} sources={sources} />
-          <FactCell label="Value proposition" fact={profile.valueProposition} sources={sources} />
-          <FactCell label="How it positions itself" fact={profile.currentPositioning} sources={sources} />
-        </dl>
-      </section>
-
-      <section
-        aria-labelledby="opportunity-title"
-        className="mt-6 grid gap-5 rounded-[1.25rem] border border-ink/10 bg-sun-soft p-6 sm:p-7 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-10"
-      >
-        <div>
-          <p className="flex items-center gap-2 font-mono text-[0.6875rem] tracking-[0.08em] uppercase">
-            <Lightbulb aria-hidden="true" className="size-4" />
-            <span id="opportunity-title">Positioning opportunity</span>
-          </p>
-          <p className="mt-3 font-display text-[clamp(1.25rem,2.4vw,1.6rem)] leading-snug font-bold tracking-tight text-balance">
-            {recommendation.recommendation}
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-            <BasisLabel basis="recommendation" className="text-ink/70" />
-            <SourceChips keys={recommendation.sources} sources={sources} />
-          </div>
-        </div>
-        <div className="flex flex-col gap-4 text-sm leading-relaxed">
-          {recommendation.rationale ? (
-            <div>
-              <Label className="text-ink/70">Why</Label>
-              <p className="mt-1">{recommendation.rationale}</p>
-            </div>
-          ) : null}
-          {recommendation.howToValidate ? (
-            <p className="flex gap-2.5 rounded-xl bg-white/70 px-3.5 py-2.5">
-              <FlaskConical aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-scribble" />
-              <span>
-                <span className="font-semibold">Check it first: </span>
-                {recommendation.howToValidate}
-              </span>
-            </p>
-          ) : null}
-        </div>
-      </section>
-
-      <div className="mt-14 grid gap-10 lg:grid-cols-2 lg:gap-8">
-        <ItemSection
-          id="capabilities"
-          title="What it does"
-          items={profile.capabilities}
-          sources={sources}
-          empty="The pages we read don't describe specific capabilities."
-        />
-        <ItemSection
-          id="differentiators"
-          title="What sets it apart"
-          items={profile.differentiators}
-          sources={sources}
-          empty="The pages we read don't claim a clear differentiator. That's worth fixing: visitors compare."
-        />
-      </div>
-
-      <div className="mt-14 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-8">
-        <section aria-labelledby="model-title">
-          <SectionTitle id="model-title">Business model and pricing</SectionTitle>
-          <dl className="mt-5 divide-y divide-sand-deep/60 rounded-[1.25rem] border border-sand-deep/80 bg-white px-5 shadow-tile">
-            <FactRow label="Business model" fact={profile.businessModel} sources={sources} />
-            <FactRow label="Pricing" fact={profile.pricing} sources={sources} />
-            <div className="py-4">
-              <dt>
-                <Label>Calls to action</Label>
-              </dt>
-              <dd className="mt-2">
-                {profile.callsToAction.length === 0 ? (
-                  <p className="text-sm text-muted italic">We didn&apos;t find a clear call to action.</p>
-                ) : (
-                  <ul className="flex flex-col gap-2">
-                    {profile.callsToAction.map((cta) => (
-                      <li key={cta.label} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
-                        <span className="rounded-full bg-ink px-2.5 py-0.5 text-xs font-semibold text-cream">{cta.label}</span>
-                        <span className="text-muted">{cta.purpose}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </dd>
-            </div>
-          </dl>
-        </section>
-
-        <ItemSection
-          id="problems"
-          title="Other problems it solves"
-          items={profile.secondaryProblems}
-          sources={sources}
-          empty="Only the primary problem is described on the pages we read."
-        />
-      </div>
-
-      <SourcesPanel sources={snapshot.sources} extractedAt={snapshot.homepage?.extractedAt ?? null}>
-        <div className="grid gap-3 md:grid-cols-2">
-          <CaveatList title="Not clear on the pages we read" items={profile.missingInformation} />
-          <CaveatList title="What we're unsure about" items={profile.uncertainties} />
-        </div>
-      </SourcesPanel>
-    </div>
-  );
-}
-
-function FactCell({ label, fact, sources }: { label: string; fact: Fact; sources: SourceMap }) {
-  return (
-    <div className="-mt-px -ml-px flex flex-col gap-2 border-t border-l border-sand-deep/60 p-5 sm:p-6">
-      <dt>
-        <Label>{label}</Label>
-      </dt>
-      <dd className="flex flex-1 flex-col gap-2">
-        <FactValue fact={fact} />
-        <ClaimMeta basis={fact.basis} evidence={fact.evidence} keys={fact.sources} sources={sources} className="mt-auto" />
-      </dd>
-    </div>
-  );
-}
-
-function FactRow({ label, fact, sources }: { label: string; fact: Fact; sources: SourceMap }) {
-  return (
-    <div className="flex flex-col gap-1.5 py-4">
-      <dt>
-        <Label>{label}</Label>
-      </dt>
-      <dd className="flex flex-col gap-1.5">
-        <FactValue fact={fact} />
-        <ClaimMeta basis={fact.basis} evidence={fact.evidence} keys={fact.sources} sources={sources} />
-      </dd>
-    </div>
-  );
-}
-
-function FactValue({ fact }: { fact: Fact }) {
-  return fact.value ? (
-    <p className="leading-relaxed text-pretty">{fact.value}</p>
-  ) : (
-    <p className="text-muted italic">Not stated on the pages we read.</p>
-  );
-}
-
-function ItemSection({
-  id,
-  title,
-  items,
-  sources,
-  empty,
-}: {
-  id: string;
-  title: string;
-  items: Item[];
-  sources: SourceMap;
-  empty: ReactNode;
-}) {
-  return (
-    <section aria-labelledby={`${id}-title`} className="min-w-0">
-      <SectionTitle id={`${id}-title`} aside={items.length > 0 ? <span className="text-muted">{items.length}</span> : null}>
-        {title}
-      </SectionTitle>
-      {items.length === 0 ? (
-        <p className="mt-5 text-sm leading-relaxed text-muted">{empty}</p>
-      ) : (
-        <ul className="mt-5 divide-y divide-sand-deep/60 rounded-[1.25rem] border border-sand-deep/80 bg-white px-5 shadow-tile">
-          {items.map((item) => (
-            <li key={item.value} className="flex flex-col gap-1 py-3.5">
-              <p className="leading-snug">{item.value}</p>
-              <div className={cn("flex flex-wrap items-start gap-x-4")}>
-                <BasisLabel basis={item.basis} className="min-h-7" />
-                <EvidenceToggle evidence={item.evidence} keys={item.sources} sources={sources} />
-              </div>
+    <div className="workspace-container space-y-8 py-8">
+      <CoreValue profile={profile} sources={sources} />
+      <div className="grid gap-7 lg:grid-cols-2">
+        <InsightList title="Adoption drivers" empty="No specific driver identified.">
+          {profile.adoptionDrivers.map((item) => (
+            <li key={item.value} className="py-3 text-sm">
+              {item.value}
+              <EvidenceToggle evidence={item.evidence} keys={item.sources} sources={sources} />
             </li>
           ))}
-        </ul>
+        </InsightList>
+        <InsightList title="Monetisation opportunities" empty="No specific opportunity identified.">
+          {profile.monetisationFeatures.map((item) => (
+            <li key={item.feature} className="py-3 text-sm">
+              <strong>{item.feature}</strong>
+              <p className="text-muted">{item.whyPay}</p>
+              <span className="text-xs text-muted">
+                {item.onPaidPlan === "unclear"
+                  ? "Plan placement unclear"
+                  : item.onPaidPlan === "yes"
+                    ? "Shown on paid plan"
+                    : "Not shown on paid plan"}
+                {" · "}
+                {item.verified ? "website evidence" : "hypothesis"}
+              </span>
+              <EvidenceToggle evidence={item.evidence} keys={item.sources} sources={sources} />
+            </li>
+          ))}
+        </InsightList>
+      </div>
+      {profile.useCases.length > 1 && (
+        <InsightList title="Other concrete workflows">
+          {profile.useCases.slice(1).map((item) => (
+            <li key={item.workflow} className="py-3 text-sm">
+              <strong>{item.workflow}</strong>
+              <p className="text-muted">{item.who} · {item.outcome}</p>
+              <EvidenceToggle evidence={item.evidence} keys={item.sources} sources={sources} />
+            </li>
+          ))}
+        </InsightList>
+      )}
+      <div className="grid gap-7 lg:grid-cols-2">
+        <InsightList title="Potentially underserved use cases" empty="None stood out from the pages read.">
+          {profile.underservedUseCases.map((item) => (
+            <li key={item.useCase} className="py-3 text-sm">
+              <strong>{item.useCase}</strong>
+              <p className="text-muted">Hypothesis for {item.audience}: {item.why}</p>
+              <p className="text-xs text-scribble">Check: {item.howToValidate}</p>
+            </li>
+          ))}
+        </InsightList>
+        <InsightList title="Reversible positioning tests" empty="No specific test identified.">
+          {profile.positioningExperiments.map((item) => (
+            <li key={item.hypothesis} className="py-3 text-sm">
+              <strong>{item.change}</strong>
+              <p className="text-muted">Hypothesis: {item.hypothesis}</p>
+              <p className="text-xs text-scribble">
+                Test: {item.howToTest} · Signal: {item.successSignal}
+              </p>
+            </li>
+          ))}
+          {!profile.positioningExperiments.length && profile.positioningRecommendation && (
+            <li className="py-3 text-sm">
+              {profile.positioningRecommendation.recommendation}
+              <p className="text-xs text-scribble">
+                Test: {profile.positioningRecommendation.howToValidate}
+              </p>
+            </li>
+          )}
+        </InsightList>
+      </div>
+      <PricingComparison profile={profile} />
+      {unknowns.length > 0 && (
+        <InsightList title="Important unknowns">
+          {unknowns.map((item) => (
+            <li key={item} className="py-2 text-sm text-muted">{item}</li>
+          ))}
+        </InsightList>
+      )}
+      <FactualProfile profile={profile} sources={sources} />
+    </div>
+  );
+}
+
+function CoreValue({ profile, sources }: { profile: ProductProfile; sources: SourceMap }) {
+  const workflow = profile.useCases[0];
+  return (
+    <section className="rounded-[1.25rem] border border-sand-deep bg-white p-6 shadow-tile">
+      <p className="font-mono text-xs uppercase text-muted">
+        Core value · {profile.valueProposition.basis === "observed" ? "website fact" : "interpretation"}
+      </p>
+      <h2 className="mt-2 max-w-3xl font-display text-2xl font-bold tracking-tight">
+        {profile.valueProposition.value ?? profile.description.value ?? "Core value is unclear"}
+      </h2>
+      <ClaimMeta
+        basis={profile.valueProposition.basis}
+        evidence={profile.valueProposition.evidence}
+        keys={profile.valueProposition.sources}
+        sources={sources}
+      />
+      {workflow && (
+        <p className="mt-4 border-t border-sand-deep pt-4 text-sm">
+          <strong>Customer workflow:</strong> {workflow.workflow} → {workflow.outcome}
+        </p>
       )}
     </section>
+  );
+}
+
+function InsightList({ title, children, empty }: { title: string; children: ReactNode; empty?: string }) {
+  const isEmpty = Array.isArray(children) && children.every((child) => child == null || child === false);
+  return (
+    <section>
+      <h2 className="font-display text-xl font-bold">{title}</h2>
+      <ul className="mt-3 divide-y divide-sand-deep rounded-xl border border-sand-deep bg-white px-4">
+        {isEmpty ? <li className="py-3 text-sm text-muted">{empty}</li> : children}
+      </ul>
+    </section>
+  );
+}
+
+function PricingComparison({ profile }: { profile: ProductProfile }) {
+  return (
+    <section>
+      <h2 className="font-display text-xl font-bold">Pricing on the site</h2>
+      {profile.pricingPlans.length ? (
+        <div className="mt-3 overflow-x-auto rounded-xl border border-sand-deep bg-white">
+          <table className="w-full min-w-[32rem] text-left text-sm">
+            <thead>
+              <tr>
+                <th className="p-3">Plan</th>
+                <th className="p-3">Price</th>
+                <th className="p-3">Highlights</th>
+              </tr>
+            </thead>
+            <tbody>
+              {profile.pricingPlans.map((plan) => (
+                <tr key={plan.name} className="border-t border-sand-deep">
+                  <th className="p-3">{plan.name}</th>
+                  <td className="p-3">{plan.price ?? "Not stated"} {plan.period ?? ""}</td>
+                  <td className="p-3">{plan.highlights.join(" · ") || "Not stated"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-muted">{profile.pricing.value ?? "No verifiable plan comparison."}</p>
+      )}
+    </section>
+  );
+}
+
+function FactualProfile({ profile, sources }: { profile: ProductProfile; sources: SourceMap }) {
+  return (
+    <details className="rounded-xl border border-sand-deep bg-white p-5">
+      <summary className="cursor-pointer font-display font-semibold">Factual product profile</summary>
+      <div className="mt-4 grid gap-5 sm:grid-cols-2">
+        <ProfileFact label="Product" fact={profile.description} sources={sources} />
+        <ProfileFact label="Audience" fact={profile.targetAudience} sources={sources} />
+        <ProfileFact label="Problem" fact={profile.primaryProblem} sources={sources} />
+        <ProfileFact label="Business model" fact={profile.businessModel} sources={sources} />
+        <ProfileFact label="Positioning" fact={profile.currentPositioning} sources={sources} />
+      </div>
+      {profile.companyClaims.length > 0 && (
+        <div className="mt-5 border-t border-sand-deep pt-4">
+          <p className="text-xs uppercase text-muted">Company claims · independently unverified</p>
+          {profile.companyClaims.map((item) => (
+            <p key={item.claim} className="mt-2 text-sm">{item.claim}</p>
+          ))}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function ProfileFact({ label, fact, sources }: { label: string; fact: Fact; sources: SourceMap }) {
+  return (
+    <div>
+      <p className="text-xs uppercase text-muted">{label}</p>
+      <p className="mt-1 text-sm">{fact.value ?? "Not stated"}</p>
+      <ClaimMeta
+        basis={fact.basis}
+        evidence={fact.evidence}
+        keys={fact.sources}
+        sources={sources}
+      />
+    </div>
   );
 }

@@ -25,6 +25,29 @@ export function suggestionsAsText(messaging: WebsiteAssessment["messaging"]): st
 export function MessagingTransformation({ messaging }: { messaging: WebsiteAssessment["messaging"] }) {
   const all = suggestionsAsText(messaging);
   const revisions = FIELDS.filter((field) => messaging[field.key].verdict === "revise").length;
+  const kept = FIELDS.filter((field) => messaging[field.key].verdict === "keep");
+
+  if (revisions === 0 && kept.length > 0) {
+    const reason = kept.map((field) => messaging[field.key].rationale).find(Boolean);
+    const unsure = FIELDS.filter((field) => messaging[field.key].verdict !== "keep");
+    return (
+      <section aria-labelledby="messaging-title" className="mt-14">
+        <div className="flex items-start gap-3 rounded-[1.25rem] bg-leaf-soft/55 px-5 py-4">
+          <CircleCheck aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-leaf" />
+          <div className="min-w-0">
+            <h2 id="messaging-title" className="font-semibold">
+              Your hero copy is working
+            </h2>
+            <p className="mt-0.5 text-sm leading-relaxed text-muted text-pretty">
+              We&apos;d keep the {kept.map((field) => field.noun).join(", ").replace(/, ([^,]*)$/, " and $1")} as they are.
+              {reason ? ` ${reason}` : ""}
+              {unsure.length > 0 ? ` We couldn't judge the ${unsure.map((field) => field.noun).join(" or ")} from what we read.` : ""}
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section aria-labelledby="messaging-title" className="mt-14">

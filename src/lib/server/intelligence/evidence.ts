@@ -28,7 +28,18 @@ export function buildSourceIndex(sources: ExtractedSource[]): SourceIndex {
   for (const source of sources) {
     text.set(
       source.key,
-      normalizeForMatch([source.title, source.description, ...source.headings, source.content].filter(Boolean).join("\n")),
+      normalizeForMatch(
+        [
+          source.title,
+          source.description,
+          ...source.headings,
+          // The measured hero is what visitors read, even when scraped text splits or animates it.
+          ...(source.hero ? [source.hero.eyebrow, source.hero.headline, source.hero.supporting, source.hero.primaryCta, source.hero.secondaryCta] : []),
+          source.content,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      ),
     );
   }
   return { keys: new Set(text.keys()), text };

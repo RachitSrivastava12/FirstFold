@@ -1,94 +1,165 @@
-import Link from "next/link";
-import { ArrowRight, Lightbulb, SearchX } from "lucide-react";
-import { buttonStyles } from "@/components/ui/button-styles";
-import { SegmentExplorer } from "@/components/workspace/customers/segment-explorer";
-import { ReanalyseButton } from "@/components/workspace/reanalyse-button";
-import { SectionTitle } from "@/components/workspace/section-title";
-import { CaveatList, SourcesPanel } from "@/components/workspace/sources-panel";
-import { ERROR_CATALOG } from "@/lib/analysis/errors";
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ProspectResults } from "@/components/workspace/customers/prospect-results";
+import { researchDate } from "@/components/workspace/customers/research-date";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
-import { displayName, progressHref } from "@/lib/workspace/sections";
+import type { ResearchView } from "@/lib/intelligence/prospects";
 
-/**
- * Customer Discovery. Today: hypotheses about who might need the product,
- * drawn from the website. Later: real prospects. The two are kept visibly
- * apart so a hypothesis is never mistaken for a lead.
- */
+// Keep the CSV helper available to existing callers.
+export { prospectsCsv } from "@/components/workspace/customers/prospects-csv";
+
+const STAGES: Record<ResearchView["step"], string> = {
+  plan: "Planning focused searches",
+  search: "Finding company websites",
+  read: "Reading public company pages",
+  assess: "Checking fit and evidence",
+  done: "Complete",
+};
+
 export function CustomerDiscovery({ snapshot }: { snapshot: AnalysisSnapshot }) {
-  const customers = snapshot.customers;
-  const name = displayName(snapshot);
+  const [research, setResearch] = useState<ResearchView | null>(snapshot.research);
+  const [active, setActive] = useState(false);
+  const [requestError, setRequestError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
 
+  const act = useCallback(async (action: "start" | "advance") => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setRequestError("");
+    try {
+      const response = await fetch(`/api/analyses/${snapshot.id}/research`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+        body: JSON.stringify({ action }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body?.error?.message ?? "Research request failed");
+      if (!body.research) throw new Error("Research run was not found");
+      setResearch(body.research);
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : "Research request failed");
+      setActive(false);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, [snapshot.id]);
+
+  // Navigation is read-only. Only Discover or Resume opts into provider work.
+  useEffect(() => {
+    if (!active || !research || research.status === "completed" || research.status === "failed") return;
+    const delay = research.status === "running" ? 3000 : 200;
+    const timer = setTimeout(() => void act("advance"), delay);
+    return () => clearTimeout(timer);
+  }, [act, active, research]);
+
+  const hasSegments = Boolean(snapshot.customers?.segments.length);
   return (
-    <div className="workspace-container py-8 sm:py-10">
-      <section aria-labelledby="hypotheses-title">
-        <SectionTitle
-          id="hypotheses-title"
-          description={`Groups of people who might need ${name}, reasoned from what your website says. They're hypotheses to test, not leads: no real companies or people, and no buying signals.`}
-        >
-          Customer hypotheses
-        </SectionTitle>
-        <div className="mt-6">
-          {customers ? <SegmentExplorer segments={customers.segments} sources={snapshot.sources} /> : <MissingCustomers snapshot={snapshot} />}
-        </div>
-        {customers ? (
-          <div className="mt-4">
-            <CaveatList title="Assumptions behind these hypotheses" items={customers.assumptions} />
-          </div>
-        ) : null}
-      </section>
-
+    <div className="workspace-container space-y-8 py-8">
       <section
-        aria-labelledby="prospects-title"
-        className="mt-14 grid gap-6 rounded-[1.25rem] border border-dashed border-sand-deep p-6 sm:p-7 md:grid-cols-[minmax(0,1fr)_auto] md:items-center"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-[1.25rem] border border-sand-deep bg-white p-5 shadow-tile sm:p-6"
       >
-        <div className="max-w-2xl">
-          <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted uppercase">Not available yet</p>
-          <h2 id="prospects-title" className="mt-1.5 font-display text-xl font-bold tracking-tight">
-            Real prospects
-          </h2>
-          <p className="mt-2 leading-relaxed text-muted text-pretty">
-            The next step for Customer Discovery is finding real companies that match a hypothesis, with public evidence of
-            why they might buy now, each one linked to its source. Until that&apos;s built, we won&apos;t show names, and
-            we won&apos;t make any up.
+        <div>
+          <p className="font-mono text-xs uppercase tracking-wider text-muted">Customer discovery</p>
+          <h2 className="mt-1 font-display text-2xl font-bold">Find companies with a relevant workflow</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">
+            Public evidence supports possible fit. It does not prove demand or buying intent.
           </p>
         </div>
-        <span aria-hidden="true" className="flex size-14 -rotate-6 items-center justify-center rounded-2xl border border-ink/10 bg-white text-faint shadow-tile">
-          <SearchX className="size-6" />
-        </span>
+        {(!research || research.status === "failed") && (!research || research.error?.retryable !== false) && (
+          <button
+            type="button"
+            disabled={busy || !hasSegments}
+            onClick={() => { setActive(true); void act("start"); }}
+            className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-cream disabled:opacity-50"
+          >
+            {research ? "Retry research" : "Discover customers"}
+          </button>
+        )}
       </section>
-
-      <SourcesPanel sources={snapshot.sources} extractedAt={snapshot.homepage?.extractedAt ?? null} />
+      {requestError && (
+        <p role="alert" className="text-sm text-coral">
+          {requestError}{" "}
+          <button type="button" className="underline" onClick={() => setRequestError("")}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {!hasSegments && (
+        <p className="rounded-xl border border-sand-deep bg-white p-5 text-sm">
+          This analysis has no customer segments yet. Complete or rerun the customer analysis first.
+        </p>
+      )}
+      {research && (research.status === "queued" || research.status === "running") && (
+        <ResearchProgress
+          research={research}
+          active={active}
+          busy={busy}
+          onToggle={() => setActive((current) => !current)}
+        />
+      )}
+      {research?.status === "failed" && <ResearchFailure research={research} />}
+      {research?.result && <ProspectResults result={research.result} />}
+      {!research?.result && hasSegments && (
+        <details className="rounded-xl border border-sand-deep bg-white p-5">
+          <summary className="cursor-pointer font-semibold">Customer segment hypotheses</summary>
+          <ul className="mt-3 space-y-2 text-sm">
+            {snapshot.customers!.segments.map((segment) => (
+              <li key={segment.name}>
+                <strong>{segment.name}</strong> · {segment.whyTheyFit}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
 
-function MissingCustomers({ snapshot }: { snapshot: AnalysisSnapshot }) {
-  const stage = snapshot.stages.find((item) => item.id === "identify_customers");
-  const error = stage?.status === "failed" ? stage.error : null;
-
+function ResearchProgress({
+  research, active, busy, onToggle,
+}: {
+  research: ResearchView;
+  active: boolean;
+  busy: boolean;
+  onToggle: () => void;
+}) {
   return (
-    <div className="flex flex-col gap-4 rounded-[1.25rem] border border-sand-deep/80 bg-white p-6 shadow-tile sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex gap-3">
-        <Lightbulb aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-faint" />
-        <div>
-          <p className="font-semibold">
-            {error ? ERROR_CATALOG[error.code]?.title ?? "We couldn't identify your customers" : "Customer hypotheses aren't available for this analysis"}
-          </p>
-          <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted">
-            {error
-              ? `${error.message} Your website analysis and product profile are unaffected.`
-              : "They may have been made by an older version of FirstFold. A fresh analysis will produce them."}
-          </p>
-        </div>
-      </div>
-      {error?.retryable ? (
-        <Link href={progressHref(snapshot.id)} className={`${buttonStyles.primary} min-h-10 shrink-0 text-sm`}>
-          Retry on the analysis page
-          <ArrowRight aria-hidden="true" className="size-4" />
-        </Link>
-      ) : (
-        <ReanalyseButton url={snapshot.normalizedUrl} domain={snapshot.domain} />
-      )}
-    </div>
+    <section aria-live="polite" className="rounded-xl border border-sand-deep bg-sun-soft p-5">
+      <p className="font-semibold">{STAGES[research.step]}</p>
+      <p className="mt-1 text-sm text-muted">
+        {research.progress.queries} searches · {research.progress.candidates} candidate companies ·{" "}
+        {research.progress.pagesRead}/{research.progress.pagesPlanned} pages read
+      </p>
+      <p className="mt-1 text-xs text-muted">
+        Started {researchDate(research.startedAt)}. You can leave and return; progress is saved.
+      </p>
+      <button
+        type="button"
+        disabled={busy && !active}
+        onClick={onToggle}
+        className="mt-3 text-sm font-semibold underline"
+      >
+        {active ? "Pause research" : "Resume research"}
+      </button>
+    </section>
+  );
+}
+
+function ResearchFailure({ research }: { research: ResearchView }) {
+  return (
+    <section role="alert" className="rounded-xl border border-sand-deep bg-white p-5">
+      <p className="font-semibold">{research.error?.title ?? "Research stopped"}</p>
+      <p className="mt-1 text-sm text-muted">{research.error?.message ?? "The run could not finish."}</p>
+      <p className="mt-2 text-xs text-muted">
+        Your website and product analysis are unaffected.
+        {research.error?.retryable === false ? " Fix the configuration before trying again." : ""}
+      </p>
+    </section>
   );
 }

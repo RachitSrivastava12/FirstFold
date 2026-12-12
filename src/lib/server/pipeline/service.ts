@@ -14,6 +14,7 @@ import { AppError, toAppError } from "@/lib/server/app-error";
 import { getLimits } from "@/lib/server/env";
 import { extractWebsite } from "@/lib/server/extraction/website";
 import { generateCustomerInsights, generateProductUnderstanding } from "@/lib/server/intelligence/generate";
+import { toResearchView } from "@/lib/server/research/runner";
 import type { AnalysisStore } from "@/lib/server/store/types";
 import { resolveSafeWebsite, type LookupFn } from "@/lib/server/url-safety";
 
@@ -88,9 +89,11 @@ export async function createAnalysis(
 
 export async function buildSnapshot(store: AnalysisStore, record: AnalysisRecord): Promise<AnalysisSnapshot> {
   const readCompleted = record.stages.some((stage) => stage.stage === "read_website" && stage.status === "completed");
-  const [sources, intelligence] = await Promise.all([
+  const [sources, intelligence, coverage, research] = await Promise.all([
     readCompleted ? store.getSources(record.id) : Promise.resolve([]),
     store.getIntelligence(record.id),
+    readCompleted ? store.getCoverage(record.id) : Promise.resolve(null),
+    record.status === "completed" ? store.getResearch(record.id, "prospects") : Promise.resolve(null),
   ]);
   const homepage = sources.find((source) => source.pageType === "homepage");
   return {
@@ -120,11 +123,14 @@ export async function buildSnapshot(store: AnalysisStore, record: AnalysisRecord
           firstHeading: homepage.headings[0]?.replace(/\s+/g, " ").trim() || null,
           screenshotUrl: homepage.screenshotUrl,
           extractedAt: homepage.extractedAt,
+          hero: homepage.hero ?? null,
         }
       : null,
     profile: intelligence.profile,
     website: intelligence.website,
     customers: intelligence.customers,
+    coverage,
+    research: research ? toResearchView(research) : null,
     persistence: store.kind,
   };
 }
@@ -150,8 +156,8 @@ async function runStage(deps: PipelineDeps, record: AnalysisRecord, stage: Imple
     case "read_website": {
       // Re-check DNS at run time: the domain may resolve differently than at submission.
       const website = await resolveSafeWebsite(record.normalizedUrl, deps.lookup);
-      const result = await (deps.extract ?? extractWebsite)(website, { lookup: deps.lookup });
-      await store.saveSources(record.id, result.sources);
+      const result = await (deps.extract ?? extractWebsite)(website, { lookup: deps.lookup, deadline });
+      await store.saveSources(record.id, result.sources, result.coverage);
       if (result.skippedPages.length > 0) {
         (deps.log ?? defaultLog)("skipped sub-pages", { analysisId: record.id, skipped: result.skippedPages });
       }
@@ -160,11 +166,18 @@ async function runStage(deps: PipelineDeps, record: AnalysisRecord, stage: Imple
     case "understand_product": {
       const sources = await store.getSources(record.id);
       if (sources.length === 0) throw new AppError("internal", "No sources for product understanding");
-      const { profile, website, usage } = await (deps.generateProfile ?? generateProductUnderstanding)(
+      const { profile, website, usage, quality } = await (deps.generateProfile ?? generateProductUnderstanding)(
         record.normalizedUrl,
         sources,
         { deadline },
       );
+      if (quality && (quality.adjustments.length > 0 || quality.claimInterventions > 0)) {
+        (deps.log ?? defaultLog)("analysis adjusted", {
+          analysisId: record.id,
+          claimInterventions: quality.claimInterventions,
+          adjustments: quality.adjustments.map((item) => item.rule),
+        });
+      }
       await store.saveProfile(record.id, { profile, website, usage, schemaVersion: PROFILE_SCHEMA_VERSION });
       return;
     }
