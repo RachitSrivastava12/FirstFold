@@ -44,7 +44,9 @@ Both providers share one core (`src/lib/server/llm/structured.ts`). It handles J
 
 ### Supabase setup
 
-1. Create a project, then apply `supabase/migrations/20261212000000_analysis_pipeline.sql` (`supabase db push`, or paste it into the SQL editor).
+1. Create a project, then apply the migrations in `supabase/migrations/` in filename order (`supabase db push`, or paste each into the SQL editor):
+   - `20261212000000_analysis_pipeline.sql`: tables, RLS lockdown, state-transition functions.
+   - `20261213000000_website_assessment.sql`: adds the nullable `product_profiles.website_assessment` column. It's additive, and older analyses keep working. Until it's applied, existing analyses still render (without a website review), but saving new ones fails with a clear server log.
 2. Copy the project URL and a **secret key** (`sb_secret_…`) from *Project Settings → API Keys*.
 
 The migration enables RLS on every table and creates **no policies**. It also revokes all table and function privileges from `anon` and `authenticated`, so the publishable key can read nothing. Only the server, using the secret key, can access data.
@@ -62,6 +64,22 @@ GET  /api/analyses/:id           current snapshot (owner only)
 - **Real progress only.** A stage is marked complete only when its backend operation succeeds. Elapsed times come from server timestamps.
 - **Bounded cost.** Each stage gets at most 3 attempts and each LLM call at most 2, with output-token caps. The default model runs on Gemini's free tier. Extraction covers the homepage plus at most 3 pages (pricing, features and about), with timeouts and content caps. Limits apply per session, per IP and globally per day.
 
+### Results workspace
+
+A finished analysis opens a workspace at `/analyse/[id]/website`, and `/analyse/[id]` forwards there once complete. Five pages share one layout:
+
+| Route | Page | Status |
+| --- | --- | --- |
+| `/analyse/[id]/website` | Website Analysis: first impression, health check, fixes, strengths, messaging before and after | live |
+| `/analyse/[id]/product` | Product Intelligence: positioning, opportunity, capabilities, model and pricing | live |
+| `/analyse/[id]/customers` | Customer Discovery: customer *hypotheses* (real prospects come later) | live |
+| `/analyse/[id]/market` | Market Opportunities | not yet available |
+| `/analyse/[id]/growth` | Growth Plan | not yet available |
+
+Workspace pages only **read** the persisted analysis, with an owner-checked query deduplicated per request. They never claim or run a stage, so navigating can't start an analysis or call Firecrawl or Gemini. Sections live in `src/lib/workspace/sections.ts`; a later phase changes a section's `status` and adds its page.
+
+The website review is produced by the **same** Gemini call as the product profile (stage 2), so it costs no extra request. Analyses from before it existed (schema version 1) still open: the page shows what was captured and offers a fresh analysis.
+
 ### Trust and safety
 
 - **SSRF:** Only public `http(s)` URLs on standard ports are accepted. Every resolved IP is checked against private, loopback, link-local, metadata, CGNAT and NAT64 ranges. The same check runs again at extraction time, and again on the final URL after redirects.
@@ -73,9 +91,11 @@ GET  /api/analyses/:id           current snapshot (owner only)
 
 - `src/app/` — landing page, `/analyse/[id]`, API routes
 - `src/components/landing/` — landing sections
-- `src/components/analysis/` — analysis screen (stages, illustration, discoveries, segments, full profile)
+- `src/components/analysis/` — progress screen (stages, illustration) and shared evidence components
+- `src/components/workspace/` — workspace shell, navigation and the five pages' views
 - `src/lib/analysis/` — shared stage registry, state machine, error catalogue, API types
 - `src/lib/intelligence/` — product-profile and customer-insight schemas; interfaces for future stages
 - `src/lib/server/` — server-only services: env, SSRF checks, Firecrawl extraction, LLM (`llm/`: shared core plus Gemini and OpenRouter adapters), intelligence generation, stores (Supabase and in-memory), sessions, pipeline
 - `supabase/migrations/` — schema, constraints, RLS lockdown and state-transition functions
+- `src/test/fixtures.ts` — fictional fixtures used only by tests
 - `src/lib/example-report.ts` — fictional example data used by the landing demo sections

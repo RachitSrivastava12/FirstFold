@@ -1,6 +1,6 @@
 import type { StageError } from "@/lib/analysis/errors";
 import type { AnalysisStatus, StageId, StageStatus, StoredStageStatus } from "@/lib/analysis/stages";
-import type { CustomerInsights, ProductProfile } from "@/lib/intelligence/schema";
+import type { CustomerInsights, ProductProfile, WebsiteAssessment } from "@/lib/intelligence/schema";
 
 /** One implemented stage as stored. */
 export type StageRecord = {
@@ -42,6 +42,18 @@ export type SourceView = {
   url: string;
   title: string | null;
   pageType: string;
+  /** Long pages are cut; only their first part was analysed. */
+  truncated: boolean;
+};
+
+/** Verbatim homepage metadata, as extracted. Used when no website review exists. */
+export type HomepageView = {
+  url: string;
+  title: string | null;
+  description: string | null;
+  firstHeading: string | null;
+  screenshotUrl: string | null;
+  extractedAt: string;
 };
 
 export type AnalysisSnapshot = {
@@ -57,7 +69,10 @@ export type AnalysisSnapshot = {
   stages: StageView[];
   sources: SourceView[];
   screenshotUrl: string | null;
+  homepage: HomepageView | null;
   profile: ProductProfile | null;
+  /** Null for analyses made before the website review existed (schema version 1). */
+  website: WebsiteAssessment | null;
   customers: CustomerInsights | null;
   /** "memory" only in local development when Supabase isn't configured. */
   persistence: "supabase" | "memory";

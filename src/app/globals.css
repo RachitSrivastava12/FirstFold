@@ -137,3 +137,20 @@
     }
   }
 }
+
+/* The workspace's content column: wider than the marketing pages, with
+   tighter gutters next to the sidebar. */
+@utility workspace-container {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 70rem;
+  padding-inline: 1.25rem;
+
+  @media (width >= 40rem) {
+    padding-inline: 2rem;
+  }
+
+  @media (width >= 64rem) {
+    padding-inline: 2.5rem;
+  }
+}

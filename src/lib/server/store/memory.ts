@@ -3,9 +3,9 @@ import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import { canClaim, canRetry, deriveAnalysisState, initialStageRecords } from "@/lib/analysis/state";
 import type { AnalysisRecord } from "@/lib/analysis/types";
-import type { CustomerInsights, ProductProfile } from "@/lib/intelligence/schema";
+import type { CustomerInsights } from "@/lib/intelligence/schema";
 import type { ExtractedSource } from "@/lib/server/extraction/website";
-import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, StoredIntelligence } from "@/lib/server/store/types";
+import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, SavedProfile, StoredIntelligence } from "@/lib/server/store/types";
 
 /**
  * In-process store with the same semantics as the Supabase one. Used by tests
@@ -59,7 +59,7 @@ export class MemoryAnalysisStore implements AnalysisStore {
         stages: initialStageRecords(),
       },
       sources: [],
-      intelligence: { profile: null, customers: null },
+      intelligence: { profile: null, website: null, customers: null },
     });
     return { id, reused: false };
   }
@@ -136,8 +136,14 @@ export class MemoryAnalysisStore implements AnalysisStore {
     return structuredClone(this.entry(id).sources);
   }
 
-  async saveProfile(id: string, data: { profile: ProductProfile }) {
+  async saveProfile(id: string, data: SavedProfile) {
     this.entry(id).intelligence.profile = structuredClone(data.profile);
+    this.entry(id).intelligence.website = structuredClone(data.website);
+  }
+
+  /** Test and QA helper: stores intelligence exactly as given, like a row written by an older version. */
+  async seedIntelligence(id: string, intelligence: Partial<StoredIntelligence>) {
+    Object.assign(this.entry(id).intelligence, structuredClone(intelligence));
   }
 
   async saveCustomers(id: string, data: { customers: CustomerInsights }) {

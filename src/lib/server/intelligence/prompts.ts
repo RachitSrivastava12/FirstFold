@@ -11,7 +11,7 @@ import type { ProductProfile } from "@/lib/intelligence/schema";
 
 /** Neutralises anything in page text that could imitate our prompt structure. */
 export function fenceUntrusted(text: string): string {
-  return text.replace(/<\s*\/?\s*(source|sources|system|instructions?|product_profile)\b/gi, (match) =>
+  return text.replace(/<\s*\/?\s*(source|sources|system|instructions?|product_profile|product_summary)\b/gi, (match) =>
     match.replace("<", "‹"),
   );
 }
@@ -50,22 +50,79 @@ const HONESTY_RULES = `Honesty rules (most important):
 - Pricing must be quoted exactly as shown, never estimated.
 - Prefer fewer, well-supported items over long lists.`;
 
+/**
+ * Scraped text is a lossy rendering of a designed page. These rules stop the
+ * model from mistaking extraction artifacts for things visitors actually see.
+ */
+const EXTRACTION_RULES = `How to read scraped pages:
+- The sources are text extracted from rendered pages, not the pages themselves. Layout, styling, images, tabs, toggles and visual emphasis are lost.
+- Repeated words, labels glued together (e.g. "ProRecommended"), duplicated sections, stray numbers, code samples and navigation lists are usually extraction artifacts. Never base a finding on them.
+- You only have the pages listed below, not the whole website. Never say something is missing from "the website"; say it isn't clear "on the pages we read".
+- Don't judge visual design, speed, accessibility or conversion rates: you can't see or measure them.`;
+
+const STYLE_RULES = `Style: plain, specific English a busy founder can scan. No hype, no superlatives ("perfectly", "excellent"), no marketing clichés, no emojis, no percentages or predicted outcomes. Refer to the product by name. Address the founder as "you".`;
+
+/** Lists the pages the model was given, so it can reason about scope. */
+export function describeCoverage(sources: ExtractedSource[]): string {
+  return sources
+    .map((source) => `${source.key}: ${source.pageType} page, ${attribute(source.url)}${source.truncated ? " (long page, only the first part was read)" : ""}`)
+    .join("\n");
+}
+
+const WEBSITE_REVIEW_RULES = `Website review ("website" in the schema). Judge the homepage the way a sceptical first-time visitor from the target audience would, using the other pages only for context. Your job is to find what would make that visitor hesitate, and to say plainly what already works. Most sites, even good ones, have a few real gaps; don't invent problems to fill the list, and don't wave real gaps through.
+
+First impression: copy the hero headline, the sentence that supports it and the main hero button label exactly as written. Leave "text" empty if you can't tell which text it is.
+
+Health: one entry per dimension, in this order: messaging_clarity, audience_clarity, value_proposition, cta_clarity, trust_credibility, pricing_clarity.
+- "clear": the pages make it obvious, and you can quote the text that does it.
+- "needs_attention": a real gap a visitor would notice. Say what's missing or confusing.
+- "insufficient_evidence": the pages we read don't let you judge it.
+- "not_applicable": only for pricing_clarity when the business plainly doesn't publish prices (e.g. enterprise sales).
+
+Strengths: up to 3 things that already work, strongest first. Say why each helps a visitor decide.
+
+Evidence quotes: quote sentences or headings visitors read, never code samples, navigation menus or bracketed link text. One quote per claim; don't stitch separate lines together.
+
+Fixes: up to 5, most important first. Each must change what a visitor understands or does, not polish. Priority:
+- "high": a visitor could miss what the product is, who it's for, or why it beats the alternative.
+- "medium": an interested visitor lacks something they need to act: proof, pricing, a clear next step.
+- "low": a refinement that helps once the basics are clear.
+Fixes must not repeat each other, a strength, or the positioning recommendation. If the site is already clear, return fewer fixes.
+"howToValidate" must be doable this week without analytics the founder may not have: e.g. a five-second test with five people from the audience, asking recent sign-ups, or an A/B test only if the site clearly has traffic.
+
+Messaging: for the headline, the supporting sentence and the main button, either keep the current copy ("keep") or propose a replacement ("revise"); use "insufficient_evidence" when you couldn't identify the current copy.
+- Revise only when the new version is clearly better for the audience. Keep what already works.
+- Ground every proposal in capabilities and audiences the sources state. No new claims, numbers, customer names or guarantees.
+- Headline: under 10 words. Supporting sentence: under 30 words. Button: 2 to 4 words.
+- Match the product's existing tone.`;
+
 export function productProfileMessages(websiteUrl: string, sources: ExtractedSource[]) {
-  const system = `You are FirstFold's product analyst. You read a founder's website and describe their product accurately, then point out one positioning opportunity.
+  const system = `You are FirstFold's product analyst. You read a founder's website, describe their product accurately, point out one positioning opportunity, and review how well the homepage explains it.
 
 ${UNTRUSTED_RULES}
 
 ${HONESTY_RULES}
 
-Style: plain, specific English a busy founder can scan. No hype, no marketing clichés, no emojis. Refer to the product by name. Address recommendations to the founder as "you".`;
+${EXTRACTION_RULES}
+
+Product profile ("profile" in the schema):
+- Separate facts from interpretation: anything not stated on the pages is "inferred", however likely.
+- The positioning recommendation is strategic (who it's for, what it replaces, why it wins), not a copy or layout tweak.
+
+${WEBSITE_REVIEW_RULES}
+
+${STYLE_RULES}`;
 
   const user = `Analyse the product at ${websiteUrl}.
+
+Pages we read:
+${describeCoverage(sources)}
 
 <sources>
 ${formatSources(sources)}
 </sources>
 
-Return the product profile as JSON matching the schema.`;
+Return the product profile and the website review as JSON matching the schema.`;
 
   return [
     { role: "system" as const, content: system },
@@ -102,10 +159,17 @@ Rules for segments:
 - Never name real companies or people as customers, and never claim the product already serves a segment unless the website says so.
 - "signals" must be quotes copied character-for-character from a source; leave it empty rather than paraphrase.
 - Confidence is "high" only when the website clearly targets the segment.
+- Keep adoption and purchase apart. "adoptionDrivers" are why they'd try it (a free tier, quick setup, open source). "purchaseTriggers" are what makes them pay: outgrowing a limit, a cost or risk they need gone, a capability only paid plans offer. Free access is never a reason to pay.
+- Segments must differ in who they are or why they buy, not just in wording.
 
-Style: plain, specific English a busy founder can scan. No hype.`;
+${EXTRACTION_RULES}
+
+${STYLE_RULES}`;
 
   const user = `Product at ${websiteUrl}.
+
+Pages we read:
+${describeCoverage(sources)}
 
 <product_summary>
 ${fenceUntrusted(compactProfileForPrompt(profile))}

@@ -1,11 +1,13 @@
-import { ExternalLink, Quote } from "lucide-react";
+import { ChevronDown, ExternalLink, Quote } from "lucide-react";
 import type { SourceView } from "@/lib/analysis/types";
 import type { Basis } from "@/lib/intelligence/schema";
 import { cn } from "@/lib/utils";
 
 /**
- * How every claim shows where it came from: a basis badge (seen on the site /
- * our reading / not stated), the verified quote, and links to the source pages.
+ * How every claim shows where it came from: its basis (seen on the site /
+ * our reading / not stated / to validate), the verified quote, and links to
+ * the source pages. Evidence stays one click away instead of crowding the
+ * finding it supports.
  */
 
 export type SourceMap = Map<string, SourceView>;
@@ -78,5 +80,74 @@ export function EvidenceQuote({ text, className }: { text: string; className?: s
       <Quote aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-faint" />
       <span className="text-pretty">{text}</span>
     </blockquote>
+  );
+}
+
+/** A quiet inline basis marker: a coloured dot and a short label. */
+export function BasisLabel({ basis, className }: { basis: Basis | "recommendation"; className?: string }) {
+  const info = BASIS[basis];
+  return (
+    <span title={info.description} className={cn("inline-flex items-center gap-1.5 text-xs text-muted", className)}>
+      <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", info.dot)} />
+      {info.label}
+      <span className="sr-only">: {info.description}</span>
+    </span>
+  );
+}
+
+/**
+ * The quote behind a claim, collapsed by default. Without a verified quote it
+ * falls back to plain source links, and to nothing when there's no source.
+ */
+export function EvidenceToggle({
+  evidence,
+  keys,
+  sources,
+  className,
+  label = "Evidence",
+}: {
+  evidence: string | null;
+  keys: string[];
+  sources: SourceMap;
+  className?: string;
+  label?: string;
+}) {
+  if (!evidence) return <SourceChips keys={keys} sources={sources} className={className} />;
+  const pages = keys.map((key) => sources.get(key)).filter((source): source is SourceView => Boolean(source));
+  return (
+    <details className={cn("group/evidence min-w-0", className)}>
+      <summary className="inline-flex min-h-7 cursor-pointer list-none items-center gap-1.5 rounded-md text-xs font-medium text-muted transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+        <Quote aria-hidden="true" className="size-3" />
+        {label}
+        {pages.length > 0 ? <span className="text-faint">· {pages.map(sourceLabel).join(", ")}</span> : null}
+        <ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/evidence:rotate-180" />
+      </summary>
+      <div className="mt-1.5 flex flex-col gap-2 pb-1">
+        <EvidenceQuote text={evidence} />
+        <SourceChips keys={keys} sources={sources} className="pl-3" />
+      </div>
+    </details>
+  );
+}
+
+/** Basis marker and evidence on one line, under a claim. */
+export function ClaimMeta({
+  basis,
+  evidence,
+  keys,
+  sources,
+  className,
+}: {
+  basis: Basis | "recommendation";
+  evidence: string | null;
+  keys: string[];
+  sources: SourceMap;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex flex-wrap items-start gap-x-4 gap-y-1", className)}>
+      <BasisLabel basis={basis} className="min-h-7" />
+      <EvidenceToggle evidence={evidence} keys={keys} sources={sources} />
+    </div>
   );
 }

@@ -1,17 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   customerInsightsOutputSchema,
+  customerInsightsSchema,
+  HEALTH_DIMENSIONS,
   productProfileOutputSchema,
+  productProfileSchema,
+  websiteAssessmentOutputSchema,
   type CustomerInsightsOutput,
   type ProductProfileOutput,
+  type WebsiteAssessmentOutput,
 } from "@/lib/intelligence/schema";
 import { AppError } from "@/lib/server/app-error";
 import type { ExtractedSource } from "@/lib/server/extraction/website";
-import { fenceUntrusted, formatSources } from "@/lib/server/intelligence/prompts";
+import { customerInsightsMessages, fenceUntrusted, formatSources, productProfileMessages } from "@/lib/server/intelligence/prompts";
 import {
-  generateProductProfile,
+  generateProductUnderstanding,
   normalizeCustomerInsights,
   normalizeProductProfile,
+  normalizeWebsiteAssessment,
+  separateMotivations,
 } from "@/lib/server/intelligence/generate";
 
 const sources: ExtractedSource[] = [
@@ -71,7 +78,6 @@ function rawProfile(overrides: Partial<ProductProfileOutput> = {}): ProductProfi
     currentPositioning: fact("", "unknown", "something", ["S1"]),
     differentiators: [],
     callsToAction: [{ label: "Start free trial", purpose: "Sign up", evidence: "", sources: ["S1"] }],
-    messagingWeaknesses: [],
     missingInformation: ["Who it's for beyond restaurants"],
     positioningRecommendation: {
       recommendation: "Lead with the Square integration.",
@@ -137,7 +143,8 @@ describe("normalizeCustomerInsights", () => {
         description: "Owner-operators.",
         whyTheyFit: "They build rotas weekly.",
         painPoints: ["Rota chaos", "", "No-shows", "Payroll", "Extra"],
-        buyingMotivations: ["Save time"],
+        adoptionDrivers: ["Quick setup"],
+        purchaseTriggers: ["Opening a second location", "The free plan", "Losing a shift to a no-show"],
         signals: [
           { evidence: "Works with Square POS", sources: ["S1"] },
           { evidence: "Trusted by 500 cafés", sources: ["S1"] },
@@ -154,6 +161,13 @@ describe("normalizeCustomerInsights", () => {
     const [segment] = insights.segments;
     expect(segment.signals).toEqual([{ evidence: "Works with Square POS", sources: ["S1"], verified: true }]);
     expect(segment.painPoints).toEqual(["Rota chaos", "No-shows", "Payroll"]);
+  });
+
+  it("never lists free access as a reason to pay", () => {
+    const [segment] = normalizeCustomerInsights(raw, sources).segments;
+    expect(segment.purchaseTriggers).toEqual(["Opening a second location", "Losing a shift to a no-show"]);
+    expect(segment.adoptionDrivers).toEqual(["Quick setup", "The free plan"]);
+    expect(segment.buyingMotivations).toEqual([]);
   });
 
   it("rejects output with no segments", () => {
@@ -177,12 +191,171 @@ describe("prompt injection resistance", () => {
   });
 
   it("sends website text as user content, never as the system prompt", async () => {
-    const llm = vi.fn().mockResolvedValue({ data: rawProfile(), usage: { model: "m", promptTokens: 1, completionTokens: 1, totalTokens: 2, costUsd: null, attempts: 1 } });
-    await generateProductProfile("https://tidyshift.io/", sources, { llm });
+    const llm = vi.fn().mockResolvedValue({
+      data: { profile: rawProfile(), website: rawWebsite() },
+      usage: { model: "m", promptTokens: 1, completionTokens: 1, totalTokens: 2, costUsd: null, attempts: 1 },
+    });
+    await generateProductUnderstanding("https://tidyshift.io/", sources, { llm });
     const { messages } = llm.mock.calls[0][0];
     expect(messages[0].role).toBe("system");
     expect(messages[0].content).not.toContain("lunch rush");
     expect(messages[0].content).toMatch(/untrusted/i);
     expect(messages[1].content).toContain("lunch rush");
+  });
+});
+
+function rawWebsite(overrides: Partial<WebsiteAssessmentOutput> = {}): WebsiteAssessmentOutput {
+  const health = (dimension: (typeof HEALTH_DIMENSIONS)[number], status: "clear" | "needs_attention" | "insufficient_evidence" | "not_applicable", evidence = "") => ({
+    dimension,
+    status,
+    finding: `${dimension} finding`,
+    evidence,
+    sources: ["S1"],
+  });
+  return websiteAssessmentOutputSchema.parse({
+    firstImpression: {
+      headline: { text: "Next week's rota, done before the lunch rush", sources: ["S1"] },
+      subheadline: { text: "Rotas powered by AI magic", sources: ["S1"] },
+      primaryCta: { text: "Start free trial", sources: ["S1"] },
+      summary: "A scheduling tool for hospitality.",
+    },
+    health: [
+      health("messaging_clarity", "clear", "Next week's rota, done before the lunch rush"),
+      health("audience_clarity", "needs_attention"),
+      health("cta_clarity", "not_applicable"),
+      health("trust_credibility", "clear", "Loved by 10,000 cafés"),
+      health("pricing_clarity", "clear"),
+      health("cta_clarity", "clear"),
+    ],
+    strengths: [
+      { title: "Concrete promise", whyItMatters: "Owners picture it.", evidence: "done before the lunch rush", sources: ["S1"] },
+      { title: "Invented proof", whyItMatters: "Social proof.", evidence: "Loved by 10,000 cafés", sources: ["S1"] },
+    ],
+    fixes: [
+      { title: "Tidy the footer", priority: "low", problem: "p", whyItMatters: "w", suggestion: "s", howToValidate: "v", evidence: "", sources: [] },
+      { title: "Name cafés in the headline", priority: "high", problem: "p", whyItMatters: "w", suggestion: "Say who it's for", howToValidate: "v", evidence: "lunch rush", sources: ["S1"] },
+      { title: "Name cafés in the headline!", priority: "medium", problem: "dup", whyItMatters: "w", suggestion: "s", howToValidate: "v", evidence: "", sources: [] },
+      { title: "No suggestion", priority: "high", problem: "p", whyItMatters: "w", suggestion: " ", howToValidate: "v", evidence: "", sources: [] },
+    ],
+    messaging: {
+      headline: { verdict: "revise", proposed: "\u201cCafé rotas, done before the lunch rush\u201d", rationale: "Names the audience." },
+      subheadline: { verdict: "revise", proposed: "Something better", rationale: "Clearer." },
+      primaryCta: { verdict: "revise", proposed: "start free trial", rationale: "Same words." },
+    },
+    ...overrides,
+  });
+}
+
+describe("normalizeWebsiteAssessment", () => {
+  const profile = normalizeProductProfile(rawProfile(), "https://tidyshift.io/", sources);
+  const assessment = normalizeWebsiteAssessment(rawWebsite(), profile, sources);
+
+  it("keeps quoted hero copy only when it is on the page", () => {
+    expect(assessment.firstImpression.headline?.text).toBe("Next week's rota, done before the lunch rush");
+    expect(assessment.firstImpression.subheadline).toBeNull();
+    expect(assessment.firstImpression.primaryCta?.text).toBe("Start free trial");
+  });
+
+  it("returns every health dimension exactly once, in order", () => {
+    expect(assessment.health.map((item) => item.dimension)).toEqual([...HEALTH_DIMENSIONS]);
+    expect(assessment.health.find((item) => item.dimension === "value_proposition")).toMatchObject({
+      status: "insufficient_evidence",
+      finding: "",
+    });
+  });
+
+  it("drops unverifiable evidence and contradictions with the verified profile", () => {
+    const trust = assessment.health.find((item) => item.dimension === "trust_credibility");
+    expect(trust).toMatchObject({ status: "clear", evidence: null, verified: false });
+    // "not applicable" is only meaningful for pricing; the first entry per dimension wins.
+    expect(assessment.health.find((item) => item.dimension === "cta_clarity")?.status).toBe("insufficient_evidence");
+    const noPricing = normalizeProductProfile(rawProfile({ pricing: fact("", "unknown") }), "https://tidyshift.io/", sources);
+    const pricing = normalizeWebsiteAssessment(rawWebsite(), noPricing, sources).health.find((item) => item.dimension === "pricing_clarity");
+    expect(pricing?.status).toBe("insufficient_evidence");
+  });
+
+  it("only keeps strengths backed by a quote found on the page", () => {
+    expect(assessment.strengths.map((item) => item.title)).toEqual(["Concrete promise"]);
+  });
+
+  it("orders fixes by priority, drops duplicates and fixes without a suggestion", () => {
+    expect(assessment.fixes.map((fix) => [fix.priority, fix.title])).toEqual([
+      ["high", "Name cafés in the headline"],
+      ["low", "Tidy the footer"],
+    ]);
+    expect(assessment.fixes[0]).toMatchObject({ verified: true, evidence: "lunch rush" });
+  });
+
+  it("only proposes copy that differs from what's there, and never without the current copy", () => {
+    expect(assessment.messaging.headline).toMatchObject({ verdict: "revise", proposed: "Café rotas, done before the lunch rush" });
+    expect(assessment.messaging.subheadline).toMatchObject({ verdict: "insufficient_evidence", current: null, proposed: null });
+    expect(assessment.messaging.primaryCta).toMatchObject({ verdict: "keep", proposed: null });
+  });
+});
+
+describe("generateProductUnderstanding", () => {
+  it("gets the profile and the website review from one model call", async () => {
+    const llm = vi.fn().mockResolvedValue({
+      data: { profile: rawProfile(), website: rawWebsite() },
+      usage: { provider: "gemini", model: "m", promptTokens: 1, completionTokens: 1, totalTokens: 2, costUsd: null, attempts: 1 },
+    });
+    const result = await generateProductUnderstanding("https://tidyshift.io/", sources, { llm });
+    expect(llm).toHaveBeenCalledTimes(1);
+    expect(result.profile.productName.value).toBe("Tidyshift");
+    expect(result.website.fixes).toHaveLength(2);
+  });
+});
+
+describe("separateMotivations", () => {
+  it("moves free-access reasons from purchase to adoption", () => {
+    expect(separateMotivations(["Fast setup"], ["Generous free tier", "Hitting the 3,000 email limit", "$0 to start"])).toEqual({
+      adoptionDrivers: ["Fast setup", "Generous free tier", "$0 to start"],
+      purchaseTriggers: ["Hitting the 3,000 email limit"],
+    });
+  });
+
+  it("doesn't mistake words that merely contain 'free'", () => {
+    expect(separateMotivations([], ["Hands-free invoicing for freelancers"]).purchaseTriggers).toHaveLength(1);
+  });
+});
+
+describe("compatibility with analyses stored by schema version 1", () => {
+  it("still reads a version 1 profile with messaging weaknesses", () => {
+    const v1 = { ...normalizeProductProfile(rawProfile(), "https://tidyshift.io/", sources) } as Record<string, unknown>;
+    v1.messagingWeaknesses = [{ issue: "Vague", explanation: "Why", evidence: null, sources: ["S1"], verified: false }];
+    v1.missingInformation = ["a", "b", "c", "d", "e", "f"];
+    const parsed = productProfileSchema.parse(v1);
+    expect(parsed.messagingWeaknesses).toHaveLength(1);
+  });
+
+  it("reads a version 2 profile that has no messaging weaknesses at all", () => {
+    const v2 = { ...normalizeProductProfile(rawProfile(), "https://tidyshift.io/", sources) } as Record<string, unknown>;
+    delete v2.messagingWeaknesses;
+    expect(productProfileSchema.parse(v2).messagingWeaknesses).toEqual([]);
+  });
+
+  it("reads version 1 customer segments that only have buying motivations", () => {
+    const v1 = {
+      segments: [{ name: "Cafés", description: "", whyTheyFit: "", painPoints: [], buyingMotivations: ["Save time"], signals: [], confidence: "low", howToValidate: "" }],
+      assumptions: [],
+    };
+    const [segment] = customerInsightsSchema.parse(v1).segments;
+    expect(segment).toMatchObject({ buyingMotivations: ["Save time"], adoptionDrivers: [], purchaseTriggers: [] });
+  });
+});
+
+describe("prompts", () => {
+  it("tells the model which pages it read and how to treat scraped text", () => {
+    const [system, user] = productProfileMessages("https://tidyshift.io/", [{ ...sources[1], truncated: true }]);
+    expect(system.content).toMatch(/extraction artifacts/);
+    expect(system.content).toMatch(/on the pages we read/);
+    expect(system.content).toMatch(/"high": a visitor could miss/);
+    expect(user.content).toContain("S2: pricing page, https://tidyshift.io/pricing (long page, only the first part was read)");
+  });
+
+  it("keeps adoption and purchase motivations apart for customers", () => {
+    const profile = normalizeProductProfile(rawProfile(), "https://tidyshift.io/", sources);
+    const [system] = customerInsightsMessages("https://tidyshift.io/", profile, sources);
+    expect(system.content).toMatch(/Free access is never a reason to pay/);
   });
 });

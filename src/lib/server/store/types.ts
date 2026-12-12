@@ -1,7 +1,7 @@
 import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import type { AnalysisRecord } from "@/lib/analysis/types";
-import type { CustomerInsights, LlmUsage, ProductProfile } from "@/lib/intelligence/schema";
+import type { CustomerInsights, LlmUsage, ProductProfile, WebsiteAssessment } from "@/lib/intelligence/schema";
 import type { ExtractedSource } from "@/lib/server/extraction/website";
 
 export type CreateAnalysisInput = {
@@ -14,7 +14,16 @@ export type CreateAnalysisInput = {
 
 export type StoredIntelligence = {
   profile: ProductProfile | null;
+  /** Null for analyses made before schema version 2. */
+  website: WebsiteAssessment | null;
   customers: CustomerInsights | null;
+};
+
+export type SavedProfile = {
+  profile: ProductProfile;
+  website: WebsiteAssessment;
+  usage: LlmUsage;
+  schemaVersion: number;
 };
 
 export type RateLimitResult = { allowed: boolean; retryAfterSeconds: number };
@@ -53,7 +62,7 @@ export interface AnalysisStore {
   saveSources(id: string, sources: ExtractedSource[]): Promise<void>;
   getSources(id: string): Promise<ExtractedSource[]>;
 
-  saveProfile(id: string, data: { profile: ProductProfile; usage: LlmUsage; schemaVersion: number }): Promise<void>;
+  saveProfile(id: string, data: SavedProfile): Promise<void>;
   saveCustomers(id: string, data: { customers: CustomerInsights; usage: LlmUsage }): Promise<void>;
   getIntelligence(id: string): Promise<StoredIntelligence>;
 

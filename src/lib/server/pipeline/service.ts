@@ -13,7 +13,7 @@ import { parseWebsiteUrl } from "@/lib/validation";
 import { AppError, toAppError } from "@/lib/server/app-error";
 import { getLimits } from "@/lib/server/env";
 import { extractWebsite } from "@/lib/server/extraction/website";
-import { generateCustomerInsights, generateProductProfile } from "@/lib/server/intelligence/generate";
+import { generateCustomerInsights, generateProductUnderstanding } from "@/lib/server/intelligence/generate";
 import type { AnalysisStore } from "@/lib/server/store/types";
 import { resolveSafeWebsite, type LookupFn } from "@/lib/server/url-safety";
 
@@ -34,7 +34,7 @@ import { resolveSafeWebsite, type LookupFn } from "@/lib/server/url-safety";
 export type PipelineDeps = {
   store: AnalysisStore;
   extract?: typeof extractWebsite;
-  generateProfile?: typeof generateProductProfile;
+  generateProfile?: typeof generateProductUnderstanding;
   generateCustomers?: typeof generateCustomerInsights;
   lookup?: LookupFn;
   now?: () => number;
@@ -92,6 +92,7 @@ export async function buildSnapshot(store: AnalysisStore, record: AnalysisRecord
     readCompleted ? store.getSources(record.id) : Promise.resolve([]),
     store.getIntelligence(record.id),
   ]);
+  const homepage = sources.find((source) => source.pageType === "homepage");
   return {
     id: record.id,
     submittedUrl: record.submittedUrl,
@@ -103,9 +104,26 @@ export async function buildSnapshot(store: AnalysisStore, record: AnalysisRecord
     completedAt: record.completedAt,
     error: record.error,
     stages: toStageViews(record.stages),
-    sources: sources.map((source) => ({ key: source.key, url: source.url, title: source.title, pageType: source.pageType })),
-    screenshotUrl: sources.find((source) => source.pageType === "homepage")?.screenshotUrl ?? null,
+    sources: sources.map((source) => ({
+      key: source.key,
+      url: source.url,
+      title: source.title,
+      pageType: source.pageType,
+      truncated: source.truncated,
+    })),
+    screenshotUrl: homepage?.screenshotUrl ?? null,
+    homepage: homepage
+      ? {
+          url: homepage.url,
+          title: homepage.title,
+          description: homepage.description,
+          firstHeading: homepage.headings[0]?.replace(/\s+/g, " ").trim() || null,
+          screenshotUrl: homepage.screenshotUrl,
+          extractedAt: homepage.extractedAt,
+        }
+      : null,
     profile: intelligence.profile,
+    website: intelligence.website,
     customers: intelligence.customers,
     persistence: store.kind,
   };
@@ -142,10 +160,12 @@ async function runStage(deps: PipelineDeps, record: AnalysisRecord, stage: Imple
     case "understand_product": {
       const sources = await store.getSources(record.id);
       if (sources.length === 0) throw new AppError("internal", "No sources for product understanding");
-      const { profile, usage } = await (deps.generateProfile ?? generateProductProfile)(record.normalizedUrl, sources, {
-        deadline,
-      });
-      await store.saveProfile(record.id, { profile, usage, schemaVersion: PROFILE_SCHEMA_VERSION });
+      const { profile, website, usage } = await (deps.generateProfile ?? generateProductUnderstanding)(
+        record.normalizedUrl,
+        sources,
+        { deadline },
+      );
+      await store.saveProfile(record.id, { profile, website, usage, schemaVersion: PROFILE_SCHEMA_VERSION });
       return;
     }
     case "identify_customers": {

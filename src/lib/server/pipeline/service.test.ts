@@ -6,6 +6,7 @@ import type { ExtractedSource } from "@/lib/server/extraction/website";
 import { advanceAnalysis, createAnalysis, getAnalysis, type PipelineDeps } from "@/lib/server/pipeline/service";
 import { hashSessionToken } from "@/lib/server/session";
 import { MemoryAnalysisStore } from "@/lib/server/store/memory";
+import { fixtureWebsite } from "@/test/fixtures";
 import type { LookupFn } from "@/lib/server/url-safety";
 
 const OWNER = hashSessionToken("A".repeat(43));
@@ -57,6 +58,8 @@ const customers: CustomerInsights = {
       whyTheyFit: "Invoices",
       painPoints: [],
       buyingMotivations: [],
+      adoptionDrivers: [],
+      purchaseTriggers: [],
       signals: [],
       confidence: "medium",
       howToValidate: "Ask",
@@ -82,7 +85,7 @@ beforeEach(() => {
     now: () => clock,
     log: () => {},
     extract: vi.fn().mockResolvedValue({ sources: [source], skippedPages: [] }),
-    generateProfile: vi.fn().mockResolvedValue({ profile, usage }),
+    generateProfile: vi.fn().mockResolvedValue({ profile, website: fixtureWebsite, usage }),
     generateCustomers: vi.fn().mockResolvedValue({ customers, usage }),
   };
 });
@@ -167,7 +170,7 @@ describe("ownership and access control", () => {
     const json = JSON.stringify(analysis);
     expect(json).not.toContain(source.content);
     expect(json).not.toContain(OWNER);
-    expect(analysis.sources).toEqual([{ key: "S1", url: "https://acme.io/", title: "Acme", pageType: "homepage" }]);
+    expect(analysis.sources).toEqual([{ key: "S1", url: "https://acme.io/", title: "Acme", pageType: "homepage", truncated: false }]);
   });
 });
 
@@ -186,6 +189,8 @@ describe("advancing through stages", () => {
     result = await advanceAnalysis(deps, id, OWNER);
     expect(result.analysis.stages[1].status).toBe("completed");
     expect(result.analysis.profile?.productName.value).toBe("Acme");
+    expect(result.analysis.website).toEqual(fixtureWebsite);
+    expect(result.analysis.homepage).toMatchObject({ url: "https://acme.io/", screenshotUrl: source.screenshotUrl });
     expect(result.analysis.customers).toBeNull();
     expect(deps.generateProfile).toHaveBeenCalledWith("https://acme.io/", [source], expect.anything());
 

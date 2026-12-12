@@ -1,5 +1,5 @@
 import type { StageId } from "@/lib/analysis/stages";
-import type { CustomerInsights, LlmUsage, ProductProfile } from "@/lib/intelligence/schema";
+import type { CustomerInsights, LlmUsage, ProductProfile, WebsiteAssessment } from "@/lib/intelligence/schema";
 
 /**
  * Contracts for the stages that come after the initial analysis. Nothing here
@@ -14,6 +14,8 @@ export type IntelligenceContext = {
   analysisId: string;
   websiteUrl: string;
   profile: ProductProfile;
+  /** Null for analyses made before the website review existed. */
+  website: WebsiteAssessment | null;
   customers: CustomerInsights | null;
   /** Citation keys and URLs of the extracted pages (content is loaded on demand). */
   sources: Array<{ key: string; url: string; pageType: string }>;

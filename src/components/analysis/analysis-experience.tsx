@@ -1,15 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowRight, CircleCheck, Database, ExternalLink, RotateCcw, WifiOff } from "lucide-react";
+import { ArrowRight, Database, ExternalLink, RotateCcw, WifiOff } from "lucide-react";
 import { AnalysisNav } from "@/components/analysis/analysis-nav";
-import { CustomerSegments } from "@/components/analysis/customer-segments";
-import { Discoveries } from "@/components/analysis/discoveries";
-import { toSourceMap } from "@/components/analysis/evidence";
 import { InvestigationIllustration, type IllustrationPhase } from "@/components/analysis/investigation-illustration";
-import { ProductProfileDetails } from "@/components/analysis/product-profile-details";
 import { StageList } from "@/components/analysis/stage-list";
 import { buttonStyles } from "@/components/ui/button-styles";
 import { Highlight } from "@/components/ui/highlight";
@@ -18,12 +15,16 @@ import { ERROR_CATALOG, isErrorCode } from "@/lib/analysis/errors";
 import { STAGES } from "@/lib/analysis/stages";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
 import { cn } from "@/lib/utils";
+import { workspaceHref } from "@/lib/workspace/sections";
 
 /**
  * The analysis screen. The browser asks the server to run one stage at a time
  * (POST /advance) and renders whatever state the server returns. If another
  * tab or an earlier request is already running a stage, it polls until that
  * finishes. Nothing on this screen moves unless the backend actually moved.
+ *
+ * Results live in the workspace: when the analysis completes, this screen
+ * hands over to Website Analysis.
  */
 
 const POLL_MS = 2500;
@@ -35,6 +36,7 @@ function isTerminal(snapshot: AnalysisSnapshot) {
 }
 
 export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
+  const router = useRouter();
   const [snapshot, setSnapshot] = useState(initial);
   const [cycle, setCycle] = useState(0);
   const [connection, setConnection] = useState<Connection>({ kind: "ok" });
@@ -90,12 +92,17 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
     }
   }, [id]);
 
+  // Hand over to the workspace once, as soon as the analysis is complete.
+  const completed = snapshot.status === "completed";
+  useEffect(() => {
+    if (completed) router.replace(workspaceHref(id));
+  }, [completed, id, router]);
+
   const resume = useCallback(() => {
     setConnection({ kind: "ok" });
     setCycle((value) => value + 1);
   }, []);
 
-  const sources = useMemo(() => toSourceMap(snapshot.sources), [snapshot.sources]);
   const stage = (stageId: string) => snapshot.stages.find((item) => item.id === stageId);
   const productDone = stage("understand_product")?.status === "completed";
   const customersDone = stage("identify_customers")?.status === "completed";
@@ -135,9 +142,7 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
             </AnimatePresence>
             <p className="mt-5 max-w-lg text-lg leading-relaxed text-muted text-pretty sm:text-xl">
               {snapshot.status === "completed"
-                ? productName
-                  ? `${productName}, as your website explains it today, and who it could be for.`
-                  : "Your product as your website explains it today, and who it could be for."
+                ? `Opening your workspace${productName ? ` for ${productName}` : ""}…`
                 : "We're looking beyond your homepage."}
             </p>
             <a
@@ -190,7 +195,7 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
             title={ERROR_CATALOG[failedStage.error.code]?.title ?? "The analysis stopped"}
             message={
               snapshot.profile
-                ? `${failedStage.error.message} Everything we found before this is shown below.`
+                ? `${failedStage.error.message} What we found before this is saved in your workspace.`
                 : failedStage.error.message
             }
             detail={`Stopped while ${STAGES.find((item) => item.id === failedStage.id)?.label.toLowerCase() ?? "working"}.`}
@@ -202,21 +207,22 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
                     {retrying ? "Restarting…" : "Try again"}
                   </button>
                 ) : null}
-                <Link href="/#start" className={buttonStyles.secondary}>
-                  Try a different website
-                </Link>
+                {snapshot.profile ? (
+                  <Link href={workspaceHref(id)} className={buttonStyles.secondary}>
+                    See what we found
+                    <ArrowRight aria-hidden="true" className="size-4" />
+                  </Link>
+                ) : (
+                  <Link href="/#start" className={buttonStyles.secondary}>
+                    Try a different website
+                  </Link>
+                )}
               </>
             }
           />
         ) : null}
 
-        {snapshot.profile ? <Discoveries profile={snapshot.profile} sources={sources} /> : null}
-        {snapshot.customers ? <CustomerSegments customers={snapshot.customers} sources={sources} /> : null}
-        {snapshot.profile ? (
-          <ProductProfileDetails profile={snapshot.profile} sources={sources} sourceList={snapshot.sources} />
-        ) : null}
-
-        {snapshot.status === "completed" ? <CompletionCard /> : null}
+        {snapshot.status === "completed" ? <HandOver href={workspaceHref(id)} /> : null}
       </main>
     </>
   );
@@ -244,7 +250,7 @@ function ProgressAnnouncer({ snapshot }: { snapshot: AnalysisSnapshot }) {
   const label = running ? STAGES.find((stage) => stage.id === running.id)?.label : null;
   const message =
     snapshot.status === "completed"
-      ? "Initial analysis complete. Your product profile and customer insights are ready."
+      ? "Analysis complete. Opening your workspace."
       : snapshot.status === "failed"
         ? "The analysis stopped. Details and a retry option are below."
         : label
@@ -312,31 +318,15 @@ function MemoryNotice() {
   );
 }
 
-function CompletionCard() {
+/** Shown for the moment before the redirect lands, and as a fallback link if it doesn't. */
+function HandOver({ href }: { href: string }) {
   return (
-    <section
-      aria-labelledby="complete-title"
-      className="mt-16 flex flex-col items-start gap-6 rounded-[1.75rem] bg-ink p-6 text-cream sm:mt-20 sm:flex-row sm:items-center sm:justify-between sm:p-9"
-    >
-      <div className="flex gap-4">
-        <CircleCheck aria-hidden="true" className="mt-1 size-6 shrink-0 text-sun" />
-        <div>
-          <h2 id="complete-title" className="font-display text-2xl font-bold tracking-tight">
-            Initial analysis complete
-          </h2>
-          <p className="mt-2 max-w-xl leading-relaxed text-cream/75">
-            Market research, growth opportunities and your website transformation are the next stages we&apos;re
-            building. They&apos;ll start from the profile above.
-          </p>
-        </div>
-      </div>
-      <Link
-        href="/#start"
-        className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-sun px-5 text-[0.9375rem] font-semibold text-ink transition-transform duration-200 active:scale-[0.98]"
-      >
-        Analyse another website
+    <p className="mt-10 flex flex-wrap items-center gap-3 text-muted">
+      Your analysis is ready.
+      <Link href={href} className={cn(buttonStyles.primary, "min-h-10 text-sm")}>
+        Open your workspace
         <ArrowRight aria-hidden="true" className="size-4" />
       </Link>
-    </section>
+    </p>
   );
 }

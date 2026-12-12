@@ -5,14 +5,14 @@ import type { AnalysisRecord, StageRecord } from "@/lib/analysis/types";
 import {
   customerInsightsSchema,
   productProfileSchema,
+  websiteAssessmentSchema,
   type CustomerInsights,
   type LlmUsage,
-  type ProductProfile,
 } from "@/lib/intelligence/schema";
 import { AppError } from "@/lib/server/app-error";
 import type { SupabaseConfig } from "@/lib/server/env";
 import type { ExtractedSource, PageType } from "@/lib/server/extraction/website";
-import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, StoredIntelligence } from "@/lib/server/store/types";
+import type { AnalysisStore, CreateAnalysisInput, RateLimitResult, SavedProfile, StoredIntelligence } from "@/lib/server/store/types";
 
 /**
  * Supabase-backed store. Uses the secret key (service_role), so it must only
@@ -69,6 +69,16 @@ function toStageError(value: unknown): StageError | null {
 
 function fail(operation: string, error: { message: string } | null): never {
   throw new AppError("storage_failed", `${operation}: ${error?.message ?? "unknown error"}`);
+}
+
+const WEBSITE_MIGRATION = "20261213000000_website_assessment.sql";
+
+/**
+ * True when the website_assessment column hasn't been added yet (Postgres
+ * 42703 on select, PostgREST PGRST204 on write).
+ */
+export function isMissingWebsiteColumn(error: { code?: string; message?: string } | null): boolean {
+  return Boolean(error && (error.code === "42703" || error.code === "PGRST204") && error.message?.includes("website_assessment"));
 }
 
 export class SupabaseAnalysisStore implements AnalysisStore {
@@ -218,18 +228,23 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     }));
   }
 
-  async saveProfile(id: string, data: { profile: ProductProfile; usage: LlmUsage; schemaVersion: number }) {
+  async saveProfile(id: string, data: SavedProfile) {
     const { error } = await this.db.from("product_profiles").upsert(
       {
         analysis_id: id,
         schema_version: data.schemaVersion,
         model: data.usage.model,
         profile: data.profile,
+        website_assessment: data.website,
         profile_usage: data.usage,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "analysis_id" },
     );
+    if (isMissingWebsiteColumn(error)) {
+      // Fail loudly rather than silently dropping the website review.
+      fail("save profile", { message: `website_assessment column missing; apply supabase/migrations/${WEBSITE_MIGRATION}` });
+    }
     if (error) fail("save profile", error);
   }
 
@@ -251,20 +266,18 @@ export class SupabaseAnalysisStore implements AnalysisStore {
   }
 
   async getIntelligence(id: string): Promise<StoredIntelligence> {
-    const { data, error } = await this.db
-      .from("product_profiles")
-      .select("profile, customer_insights")
-      .eq("analysis_id", id)
-      .maybeSingle<{ profile: unknown; customer_insights: unknown }>();
+    type Row = { profile: unknown; customer_insights: unknown; website_assessment?: unknown };
+    const select = (columns: string) =>
+      this.db.from("product_profiles").select(columns).eq("analysis_id", id).maybeSingle<Row>();
+
+    let { data, error } = await select("profile, customer_insights, website_assessment");
+    if (isMissingWebsiteColumn(error)) {
+      // Before the migration is applied, existing analyses stay readable.
+      console.error(`[store] website_assessment column missing; apply supabase/migrations/${WEBSITE_MIGRATION}`);
+      ({ data, error } = await select("profile, customer_insights"));
+    }
     if (error) fail("get intelligence", error);
-    if (!data) return { profile: null, customers: null };
-    // Re-validate on read: stored JSON is only rendered if it still matches the schema.
-    const profile = productProfileSchema.safeParse(data.profile);
-    const customers = customerInsightsSchema.safeParse(data.customer_insights);
-    return {
-      profile: profile.success ? profile.data : null,
-      customers: customers.success ? customers.data : null,
-    };
+    return parseIntelligence(data);
   }
 
   async consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult> {
@@ -277,4 +290,22 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     const row = (Array.isArray(data) ? data[0] : data) as { allowed?: boolean; retry_after_seconds?: number } | null;
     return { allowed: row?.allowed === true, retryAfterSeconds: row?.retry_after_seconds ?? 60 };
   }
+}
+
+/**
+ * Re-validates stored JSON on read: a document is only rendered if it still
+ * matches the current schema (which accepts every earlier version's shape).
+ */
+export function parseIntelligence(
+  row: { profile: unknown; customer_insights: unknown; website_assessment?: unknown } | null,
+): StoredIntelligence {
+  if (!row) return { profile: null, website: null, customers: null };
+  const profile = productProfileSchema.safeParse(row.profile);
+  const website = websiteAssessmentSchema.safeParse(row.website_assessment);
+  const customers = customerInsightsSchema.safeParse(row.customer_insights);
+  return {
+    profile: profile.success ? profile.data : null,
+    website: website.success ? website.data : null,
+    customers: customers.success ? customers.data : null,
+  };
 }
