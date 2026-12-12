@@ -16,6 +16,7 @@ import { STAGES } from "@/lib/analysis/stages";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
 import { cn } from "@/lib/utils";
 import { workspaceHref } from "@/lib/workspace/sections";
+import { normalizeHeroSpacing } from "@/lib/workspace/website-presentation";
 
 /**
  * The analysis screen. The browser asks the server to run one stage at a time
@@ -105,6 +106,8 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
 
   const stage = (stageId: string) => snapshot.stages.find((item) => item.id === stageId);
   const productDone = stage("understand_product")?.status === "completed";
+  const pageReadAt = stage("read_website")?.completedAt;
+  const pageReadSeconds = pageReadAt ? Math.max(0, Math.round((Date.parse(pageReadAt) - Date.parse(snapshot.createdAt)) / 1000)) : null;
   const firstFindingAt = stage("understand_product")?.completedAt;
   const firstFindingSeconds = firstFindingAt ? Math.max(0, Math.round((Date.parse(firstFindingAt) - Date.parse(snapshot.createdAt)) / 1000)) : null;
   const customersDone = stage("identify_customers")?.status === "completed";
@@ -158,9 +161,10 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
               <span className="sr-only">(opens in a new tab)</span>
             </a>
 
+            {!productDone && snapshot.homepage && <div className="mt-6 max-w-xl border-l-4 border-sun bg-white p-5 shadow-tile" role="status"><p className="font-mono text-xs uppercase tracking-wider text-scribble">First page finding{pageReadSeconds !== null ? ` · page read in ${pageReadSeconds}s` : ""}</p><h2 className="mt-2 font-display text-lg font-bold">Your homepage opens with</h2><p className="mt-2 text-sm leading-relaxed">“{normalizeHeroSpacing(snapshot.homepage.hero?.headline ?? snapshot.homepage.firstHeading ?? snapshot.homepage.title ?? "No clear headline identified")}”</p><p className="mt-2 text-xs text-muted">This is page text, not a verified product claim. We are checking who it speaks to and what a visitor can do next.</p></div>}
             {productDone && snapshot.profile && <div className="mt-6 max-w-xl rounded-[1.4rem] border border-sun bg-sun-soft p-5" role="status">
               <p className="font-hand text-lg font-bold text-scribble">First useful finding</p>
-              <h2 className="mt-1 font-display text-lg font-bold">What {snapshot.profile.productName.value ?? snapshot.domain} promises</h2>
+              <h2 className="mt-1 font-display text-lg font-bold">What {snapshot.profile.productName.value ?? snapshot.domain} says it does</h2>
               <p className="mt-2 text-sm leading-relaxed">{snapshot.profile.valueProposition.value ?? snapshot.profile.description.value ?? "The website does not make its core promise clear yet."}</p>
               {firstFindingSeconds !== null && <p className="mt-2 text-xs text-muted">First finding ready {firstFindingSeconds}s after analysis started.</p>}
               {snapshot.website?.fixes[0] && <p className="mt-3 border-t border-sun pt-3 text-sm"><strong>First change to consider:</strong> {snapshot.website.fixes[0].suggestion}</p>}

@@ -40,8 +40,30 @@ export const TRACK_LABELS: Record<ResearchTrack, string> = {
 };
 
 /** What kind of product this is decides where its buyers can be found. */
-export const PRODUCT_ARCHETYPES = ["developer_infrastructure", "business_saas", "local_business", "consumer_app"] as const;
+export const PRODUCT_ARCHETYPES = ["developer_infrastructure", "business_saas", "local_business", "consumer_app", "prosumer_tool", "marketplace"] as const;
 export type ProductArchetype = (typeof PRODUCT_ARCHETYPES)[number];
+
+/** How the founder reads each product type: who pays. */
+export const BUYER_MODEL_LABELS: Record<ProductArchetype, string> = {
+  developer_infrastructure: "Developer tool",
+  business_saas: "B2B",
+  local_business: "B2B (local businesses)",
+  consumer_app: "B2C",
+  prosumer_tool: "Prosumer",
+  marketplace: "Marketplace",
+};
+
+/** The buyer model of a stored strategy. Developer reach is part of its deterministic source policy. */
+export function strategyBuyerModel(strategy: { archetype: ProductArchetype; sources: Array<{ provider: string; tracks: string[] }> }, developerAudience?: boolean): string {
+  const developers = developerAudience ?? strategy.sources.some((source) => (source.provider === "github" || source.provider === "hackernews") && source.tracks.length > 0);
+  return buyerModelLabel(strategy.archetype, strategy.archetype === "developer_infrastructure" ? false : developers);
+}
+
+/** Plain-language buyer model, including mixed audiences. */
+export function buyerModelLabel(archetype: ProductArchetype, developerAudience = false): string {
+  const base = BUYER_MODEL_LABELS[archetype];
+  return developerAudience && archetype !== "developer_infrastructure" ? `Mixed: ${base} and developers` : base;
+}
 
 /** Demand signals, strongest first. Only the first three can be "strong demand". */
 export const DEMAND_SIGNALS = ["explicit_evaluation", "alternative_seeking", "competitor_dissatisfaction", "technical_requirement"] as const;
@@ -171,7 +193,7 @@ const shortText = z.string().trim().max(200);
 export const ACQUISITION_GOALS = ["first_customers", "more_customers", "win_switchers", "find_channels"] as const;
 export type AcquisitionGoal = (typeof ACQUISITION_GOALS)[number];
 
-export const CUSTOMER_TYPES = ["businesses", "developers", "consumers", "any"] as const;
+export const CUSTOMER_TYPES = ["businesses", "developers", "prosumers", "consumers", "marketplace", "any"] as const;
 
 export const founderContextSchema = z.object({
   /** Who the founder wants to reach, in their words. */
@@ -243,6 +265,40 @@ export const evidenceItemSchema = z.object({
 });
 export type EvidenceItem = z.infer<typeof evidenceItemSchema>;
 
+export const PRICING_MODELS = ["subscription", "usage_based", "transaction_fee", "freemium", "one_time", "free", "custom_quote", "not_published"] as const;
+export type PricingModel = (typeof PRICING_MODELS)[number];
+export const PRICING_MODEL_LABELS: Record<PricingModel, string> = {
+  subscription: "Subscription",
+  usage_based: "Usage-based",
+  transaction_fee: "Per-transaction fee",
+  freemium: "Freemium",
+  one_time: "One-time",
+  free: "Free",
+  custom_quote: "Custom quote",
+  not_published: "Not published",
+};
+
+/** A quote checked verbatim against the page it came from. */
+export const quotedSchema = z.object({ text: z.string().min(1).max(300), url: httpUrl });
+
+export const competitorProfileSchema = z.object({
+  /** Who the competitor says it is for, in its own words. */
+  audience: quotedSchema.nullable(),
+  /** Capabilities its own pages state, each with its quote. */
+  capabilities: z.array(z.object({ name: z.string().max(80), quote: quotedSchema })).max(5),
+  pricing: z.object({
+    model: z.enum(PRICING_MODELS),
+    /** Price points as published, e.g. "$29/month Pro", "1% per trade". */
+    summary: z.string().max(200).nullable(),
+    quote: quotedSchema.nullable(),
+  }),
+  /** Which of the analysed product's capabilities it also states (server-matched, not model words). */
+  sharedCapabilities: z.array(z.string().max(300)).max(4),
+  /** Pages actually read for this profile. */
+  pagesRead: z.array(httpUrl).max(3),
+});
+export type CompetitorProfile = z.infer<typeof competitorProfileSchema>;
+
 export const COMPETITOR_KINDS = ["direct", "adjacent", "substitute", "open_source"] as const;
 
 export const competitorSchema = z.object({
@@ -257,8 +313,56 @@ export const competitorSchema = z.object({
   /** What overlaps with the analysed product, in terms both pages use. */
   overlap: z.array(z.string().max(40)).max(8),
   retrievedAt: z.string().nullable(),
+  /** From the competitor's own pages (see competitorProfileSchema). Absent in older results. */
+  profile: competitorProfileSchema.nullable().optional(),
 });
 export type Competitor = z.infer<typeof competitorSchema>;
+
+
+
+/* ----------------------------------------------------------------------------
+ * Market synthesis: built only from evidence this run already verified
+ * ------------------------------------------------------------------------- */
+
+export const painPointSchema = z.object({
+  problem: z.string().min(1).max(240),
+  /** repeated: two or more independent sources (different sites or authors). */
+  frequency: z.enum(["repeated", "single"]),
+  independentSources: z.number().int().min(1),
+  evidence: z.array(z.object({ url: httpUrl, title: z.string().max(300).nullable(), excerpt: z.string().max(600), publishedAt: z.string().nullable(), opportunityId: z.string().max(64).nullable() })).min(1).max(4),
+  /** How well the analysed product addresses it, judged against its stated capabilities. */
+  addressed: z.enum(["direct", "partial", "unclear"]),
+  note: z.string().max(300),
+});
+export type PainPoint = z.infer<typeof painPointSchema>;
+
+export const marketGapSchema = z.object({
+  observation: z.string().min(1).max(400),
+  /** evidence: each part is backed by a cited finding. hypothesis: an inference to test. */
+  basis: z.enum(["evidence", "hypothesis"]),
+  /** Human-readable references to findings in this research (competitor names, pain points, sources). */
+  supports: z.array(z.string().max(200)).max(4),
+});
+export type MarketGap = z.infer<typeof marketGapSchema>;
+
+export const experimentSchema = z.object({
+  title: z.string().min(1).max(120),
+  what: z.string().max(400),
+  why: z.string().max(400),
+  who: z.string().max(240),
+  how: z.string().max(500),
+  metric: z.string().max(240),
+  supports: z.array(z.string().max(200)).min(1).max(4),
+});
+export type Experiment = z.infer<typeof experimentSchema>;
+
+export const marketSchema = z.object({
+  painPoints: z.array(painPointSchema).max(6),
+  gaps: z.array(marketGapSchema).max(4),
+  experiments: z.array(experimentSchema).max(3),
+  limitations: z.array(z.string().max(300)).max(6),
+});
+export type MarketSynthesis = z.infer<typeof marketSchema>;
 
 export const opportunitySchema = z.object({
   /** Stable across re-runs: derived from the canonical source URL. */
@@ -424,6 +528,8 @@ export const opportunityResearchSchema = z.object({
   metrics: researchMetricsSchema,
   usage: usageSchema,
   limitations: z.array(z.string().max(300)).max(12),
+  /** Pain points, gaps and experiments; absent in results made before it existed. */
+  market: marketSchema.nullable().optional(),
 });
 export type OpportunityResearch = z.infer<typeof opportunityResearchSchema>;
 

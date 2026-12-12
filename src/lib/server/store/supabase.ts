@@ -82,6 +82,9 @@ function toStageError(value: unknown): StageError | null {
 }
 
 function fail(operation: string, error: { message: string } | null): never {
+  if (operation === "create_analysis" && error?.message.includes("explorer_workspace_limit")) {
+    throw new AppError("workspace_limit");
+  }
   throw new AppError("storage_failed", `${operation}: ${error?.message ?? "unknown error"}`);
 }
 

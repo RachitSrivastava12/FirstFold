@@ -171,13 +171,15 @@ export function getOpportunityLimits() {
     exaCacheSeconds: readInt("OPP_EXA_CACHE_SECONDS", 86_400, 0, 7 * 86_400),
     structuredResultsPerQuery: readInt("OPP_STRUCTURED_RESULTS_PER_QUERY", 8, 3, 20),
     /** Pages read with Firecrawl: competitor homepages plus web sources. */
-    scrapes: readInt("OPP_MAX_SCRAPES", 16, 0, 40),
-    competitorChecks: readInt("OPP_MAX_COMPETITOR_CHECKS", 3, 0, 8),
+    scrapes: readInt("OPP_MAX_SCRAPES", 22, 0, 40),
+    competitorChecks: readInt("OPP_MAX_COMPETITOR_CHECKS", 5, 0, 8),
+    /** Competitor pricing pages read for the market comparison (part of scrapes). */
+    pricingReads: readInt("OPP_MAX_PRICING_READS", 4, 0, 8),
     /** Candidates shown to the low-cost triage call(s), as one line each. */
     triageCandidates: readInt("OPP_MAX_TRIAGE_CANDIDATES", 80, 0, 160),
     /** Sources sent to the model for full assessment. */
     sourcesAssessed: readInt("OPP_MAX_SOURCES_ASSESSED", 40, 1, 80),
-    llmCalls: readInt("OPP_MAX_LLM_CALLS", 10, 3, 20),
+    llmCalls: readInt("OPP_MAX_LLM_CALLS", 14, 3, 20),
     /** Ignore discussions older than this for demand and switching signals. */
     recencyDays: readInt("OPP_RECENCY_DAYS", 540, 30, 3650),
     /** Most opportunities kept per track. */

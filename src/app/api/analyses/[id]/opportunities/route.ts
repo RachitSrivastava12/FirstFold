@@ -1,9 +1,12 @@
+import { after } from "next/server";
 import { z } from "zod";
 import { AppError } from "@/lib/server/app-error";
 import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } from "@/lib/server/http";
-import { advanceOpportunityResearch, startOpportunityResearch, toOpportunityView } from "@/lib/server/opportunities/pipeline";
-import { claimResearchAccess, entitlement, refundFailedResearch } from "@/lib/server/product-store";
+import { startOpportunityResearch } from "@/lib/server/opportunities/pipeline";
+import { callbackOrigin, driveAndChain, isLeased, isStalled } from "@/lib/server/opportunities/driver";
+import { claimResearchAccess, refundFailedResearch } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
+import { opportunityPayload } from "@/lib/server/opportunity-access";
 
 export const maxDuration = 60;
 const bodySchema = z.object({ action: z.enum(["start", "advance"]) });
@@ -17,23 +20,20 @@ async function context(route: RouteContext<"/api/analyses/[id]/opportunities">) 
   return { id, owner, store };
 }
 
-async function visible(id: string, owner: string, store: ReturnType<typeof getStore>) {
-  const run = await store.getResearch(id, "opportunities");
-  if (!run) return null;
-  const view = toOpportunityView(run);
-  const access = await entitlement(owner);
-  if (access.founderPass || !view.result) return view;
-  // Free preview carries real evidence, but no contact routes or drafts.
-  return { ...view, result: { ...view.result, competitors: [], opportunities: view.result.opportunities.slice(0, 2).map((item) => ({ ...item, account: item.account ? { ...item.account, contactRoute: null, outreachAngle: null } : null, messageDraft: null })) } };
-}
-
+/** Reads persisted state only. Never runs research. */
 export async function GET(_request: Request, route: RouteContext<"/api/analyses/[id]/opportunities">) {
   try {
     const { id, owner, store } = await context(route);
-    return json({ research: await visible(id, owner, store), entitlement: await entitlement(owner) });
+    return json(await opportunityPayload(store, id, owner));
   } catch (error) { return errorResponse(error); }
 }
 
+/**
+ * start: claims the free run or one credit (never twice for one analysis),
+ *   creates the run and hands it to the server-side driver.
+ * advance: nudges an existing run that no worker is holding. Free; it never
+ *   starts a run. Both respond immediately; research continues on the server.
+ */
 export async function POST(request: Request, route: RouteContext<"/api/analyses/[id]/opportunities">) {
   let claimed = false;
   let details: Awaited<ReturnType<typeof context>> | null = null;
@@ -43,23 +43,27 @@ export async function POST(request: Request, route: RouteContext<"/api/analyses/
     const body = bodySchema.safeParse(await readJson(request));
     if (!body.success) throw new AppError("forbidden", "Invalid research action");
     const { id, owner, store } = details;
+    const existing = await store.getResearch(id, "opportunities");
     if (body.data.action === "start") {
-      const existing = await store.getResearch(id, "opportunities");
       if (!existing || existing.status === "failed") {
         if (existing?.status === "failed") await refundFailedResearch(id, owner);
         const access = await claimResearchAccess(id, owner);
         if (access === "exhausted") throw new AppError("budget_exceeded", "Your research credits are used. Founder Pass adds five more runs.");
         claimed = access === "free" || access === "credit";
+        await startOpportunityResearch({ store }, id, owner);
       }
-      await startOpportunityResearch({ store }, id, owner);
-    } else {
-      const existing = await store.getResearch(id, "opportunities");
-      if (!existing) throw new AppError("forbidden", "Start research first");
-      await advanceOpportunityResearch({ store, deadline: Date.now() + 55_000 }, id, owner);
+    } else if (!existing) {
+      throw new AppError("forbidden", "Start research first");
     }
     const run = await store.getResearch(id, "opportunities");
-    if (run?.status === "failed") await refundFailedResearch(id, owner);
-    return json({ research: await visible(id, owner, store), entitlement: await entitlement(owner) });
+    const now = Date.now();
+    // Start always hands over; advance only when nothing is working on it.
+    const shouldDrive = run && (run.status === "queued" || run.status === "running") && (body.data.action === "start" ? !isLeased(run, now) : isStalled(run, now));
+    if (shouldDrive) {
+      const origin = callbackOrigin(request);
+      after(() => driveAndChain({ store, analysisId: id, owner, origin, hop: 0 }));
+    }
+    return json(await opportunityPayload(store, id, owner));
   } catch (error) {
     if (claimed && details) await refundFailedResearch(details.id, details.owner).catch(() => {});
     return errorResponse(error);

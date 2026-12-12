@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Database, Plus } from "lucide-react";
 import { Logo, LogoMark } from "@/components/brand/logo";
+import { ResearchPulse } from "@/components/workspace/research-pulse";
 import { SiteIcon } from "@/components/workspace/site-icon";
 import { MobileTabBar, SidebarNav } from "@/components/workspace/workspace-nav";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
@@ -97,6 +98,7 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
         </main>
 
         <MobileTabBar analysisId={snapshot.id} />
+        <ResearchPulse analysisId={snapshot.id} />
       </div>
     </div>
   );

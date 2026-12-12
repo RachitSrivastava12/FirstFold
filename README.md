@@ -14,12 +14,13 @@ Set the provider and Supabase values in `.env.local`. Never put server keys in `
 
 ## Product and usage
 
-- **Free:** initial website and product findings, saved example, and one limited real opportunity preview per owner. The preview shows at most two opportunities and hides contact routes and drafts.
-- **Founder Pass:** $19 once. Unlocks full opportunity research, five additional research credits, full available details, market intelligence, tracker and CSV export. One credit starts one new full research run for an analysis. Resuming that run uses no additional credit. A terminal failed run refunds its credit. There is no unlimited tier or subscription.
-- Research only starts from an explicit button. GET routes and workspace navigation only read persisted state. Each advancement runs in a request; research pauses when the browser leaves and resumes when the founder returns. This is not a background worker.
+- **Explorer (free):** website and product findings, the saved example, and one real research run per owner. It shows three opportunities (spread across categories) with evidence, contact route and editable draft; every verified competitor at a basic level; one pain point and one experiment; and three tracker saves (dismissing an unsaved result uses no save).
+- **Founder Pass:** $19 once. Shows every qualified opportunity, competitor capabilities and published pricing, every pain point, market gap and experiment, an uncapped tracker and CSV export, plus five additional research credits. One credit starts one new full research run for an analysis. Resuming that run uses no additional credit. A terminal failed run refunds its credit. There is no unlimited tier or subscription.
+- Research only starts from an explicit button. GET routes only read persisted state. After the start, the server drives the leased steps itself inside `after()` for up to ~52 s per invocation, then hands over to `/api/research/worker` with an HMAC-signed, two-minute token, so a run continues after the tab closes. Every step is persisted; if a handover is lost (for example a platform kill), the next workspace visit or the in-app pulse resumes a run idle for 45 s. There is no queue or cron: an abandoned run whose chain broke waits for the next visit.
+- The founder can correct the inferred buyer model (businesses, developers, prosumers, consumers, marketplace) before starting. Discovery tracks and sources follow that model: individuals are found through public discussions and communities, businesses through company pages.
 - Results classify workflow relevance separately from buying intent. A relevant company has not necessarily shown interest in purchasing. Source links and limitations are kept with each opportunity. Outreach is editable and never sent automatically.
 
-The workspace has Overview, Opportunities (Potential customers, Active demand, Distribution), Market Intelligence, Website Review and Tracker. Older saved analyses remain accessible; `/market` and `/growth` redirect to the new pages. Older customer and product routes are retained for saved links but are absent from primary navigation.
+The workspace has Overview, Opportunities (Potential customers, Active demand, Communities, Distribution partners), Market Intelligence, Website Review and Tracker. Older saved analyses remain accessible; `/market` and `/growth` redirect to the new pages. Older customer and product routes are retained for saved links but are absent from primary navigation.
 
 ## Required configuration
 
@@ -34,7 +35,9 @@ See `.env.example` for optional limits and model controls.
 | `EXA_API_KEY` | Optional company discovery. Also set `OPP_MAX_EXA_SEARCHES` above zero. Its searches share the combined Firecrawl/Exa ceiling. Confirm intended use against Exa's terms before production. |
 | `STRIPE_SECRET_KEY` | Stripe **test** secret key (`sk_test_…`). Live keys are rejected. |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret (`whsec_…`) for the deployed `/api/stripe/webhook` endpoint. |
-| `NEXT_PUBLIC_SITE_URL` | Canonical deployed site URL for metadata and provider headers. |
+| `NEXT_PUBLIC_SITE_URL` | Canonical deployed site URL for metadata, checkout redirects and (in production) research worker handovers. |
+| `RESEARCH_WORKER_SECRET` | Optional. Signs worker handover tokens; otherwise derived from `SUPABASE_SECRET_KEY`. Must be identical across instances. |
+| `RESEARCH_WORKER_ORIGIN` | Optional. Origin the server calls for handovers, when it differs from `NEXT_PUBLIC_SITE_URL` (for example, to bypass deployment protection). |
 
 Checkout price is set on the server at 1,900 USD cents. A signed, paid Stripe webhook grants five credits atomically and idempotently. The success redirect waits for webhook confirmation and is not proof of payment. Account recovery uses Supabase email OTP and a hashed server-side device session. Set up an email template that actually sends a code, and test delivery before launch.
 
@@ -48,6 +51,8 @@ Apply these additive migrations in filename order **to a local or staging databa
 4. `20261215000000_opportunity_research.sql` — three-track opportunity results and leases.
 5. `20261216000000_research_spend_ledger.sql` — per-run provider reservations.
 6. `20261217000000_product_completion.sql` — combined budget, purchases, credits, tracker and account sessions.
+7. `20261218000000_explorer_tracker.sql` — Explorer tracker cap and statuses. **Already applied manually to the FirstFold project; do not reapply.**
+8. `20261219000000_tracker_cap_active_only.sql` — counts only non-dismissed rows toward the Explorer cap. Prepared, not applied.
 
 If earlier files were applied through the SQL Editor, first inspect the actual tables, columns and constraints. SQL Editor changes are absent from CLI migration history; running `supabase db push` against that project can try to replay already-applied files. For the currently connected FirstFold project, object inspection on 12 December 2026 found 12–14 present and 15–17 pending. Apply only the pending files, in order, after staging verification and review. Reconcile migration history separately before using `db push`. These migrations enable RLS and revoke `anon`/`authenticated` table access; the server uses the secret key and applies owner checks. Do not expose that key to the browser.
 

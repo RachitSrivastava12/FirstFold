@@ -4,6 +4,7 @@ import { ERROR_CATALOG } from "@/lib/analysis/errors";
 import {
   OPPORTUNITY_SCHEMA_VERSION,
   RESEARCH_TRACKS,
+  buyerModelLabel,
   competitorSchema,
   opportunityResearchSchema,
   plannedQuerySchema,
@@ -11,6 +12,7 @@ import {
   researchStrategySchema,
   usageSchema,
   type Competitor,
+  type MarketSynthesis,
   type Opportunity,
   type OpportunityResearch,
   type PlannedQuery,
@@ -33,6 +35,7 @@ import { ASSESS_BATCH, assessmentMessages, assessmentSchema, type RawAssessment 
 import { buildProductBrief, type ProductBrief } from "@/lib/server/opportunities/brief";
 import { canSpend, capFor, emptyUsage, estimateUsd, getPrices, recordSpend, reserveDurably, type OpportunityLimits, type Spend } from "@/lib/server/opportunities/budget";
 import { homepageUrl, parseFounderCompetitor, verifyCompetitor, type CompetitorPage } from "@/lib/server/opportunities/competitors";
+import { competitorProfileMessages, competitorProfilesSchema, evidenceRefs, pricingLink, synthesisMessages, synthesisSchema, verifyProfile, verifySynthesis, type CompetitorPages } from "@/lib/server/opportunities/market";
 import { planMessages, researchPlanSchema, validatePlan, webTimeFilter } from "@/lib/server/opportunities/plan";
 import { checkGithubRepo, searchExa, searchGithubIssues, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
 import { findContactRoute, qualify, rankOpportunities } from "@/lib/server/opportunities/qualify";
@@ -71,6 +74,8 @@ import { assertSafeFetchedUrl, resolveSafeWebsite, type LookupFn } from "@/lib/s
  */
 
 export const KIND = "opportunities" as const;
+/** Bump when the strategy step changes meaning; an unplanned run with an older strategy re-plans. */
+export const STRATEGY_VERSION = 2;
 const LEASE_SECONDS = 75;
 const MAX_STEP_ATTEMPTS = 3;
 const RESERVE_MS = 15_000;
@@ -140,7 +145,10 @@ const providerStatSchema = z.object({ requests: z.number().int(), results: z.num
 const count = z.number().int().optional();
 
 const stateSchema = z.object({
-  phase: z.enum(["strategy", "plan"]).optional(),
+  phase: z.enum(["strategy", "competitors", "plan"]).optional(),
+  strategyVersion: z.number().int().optional(),
+  /** Assessment finished; the market synthesis is next. */
+  assessDone: z.boolean().optional(),
   readPhase: z.enum(["triage", "read"]).optional(),
   startedAtMs: z.number().optional(),
   brief: z.any().optional(),
@@ -316,14 +324,22 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
   state.usage ??= emptyUsage();
   state.startedAtMs ??= (deps.clock ?? Date.now)();
   switch (step) {
-    case "plan":
-      if ((state.phase ?? "strategy") === "strategy") {
+    case "plan": {
+      const phase = state.phase ?? "strategy";
+      // A run planned by an older strategy (e.g. before buyer models) re-plans before searching.
+      if (phase === "strategy" || (!state.plan && (state.strategyVersion ?? 1) < STRATEGY_VERSION)) {
         await strategyStep(deps, context, state);
+        state.phase = "competitors";
+        return { step: "plan" };
+      }
+      if (phase === "competitors") {
+        await competitorStep(deps, context, state);
         state.phase = "plan";
         return { step: "plan" };
       }
       await planStep(deps, context, state);
       return { step: "search" };
+    }
     case "search":
       return (await searchStep(deps, context, state)) ? { step: "read" } : { step: "search" };
     case "read":
@@ -335,8 +351,19 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
         return { step: "read" };
       }
       return (await readStep(deps, context, state)) ? { step: "assess" } : { step: "read" };
-    case "assess":
-      return (await assessStep(deps, context, state)) ? { step: "done", result: finalise(deps, context, state) } : { step: "assess" };
+    case "assess": {
+      if (!state.assessDone) {
+        if (!(await assessStep(deps, context, state))) return { step: "assess" };
+        state.assessDone = true;
+        // The synthesis gets its own request when this one is nearly out of time.
+        if (timeLeft(deps) < ASSESS_RESERVE_MS) return { step: "assess" };
+      }
+      const research = finalise(deps, context, state);
+      research.market = await marketStep(deps, context, state, research);
+      // The synthesis call is part of this run's usage too.
+      research.usage = { ...(state.usage as ResearchUsage) };
+      return { step: "done", result: opportunityResearchSchema.parse(research) };
+    }
     case "done":
       throw new AppError("internal", "research already done");
   }
@@ -444,11 +471,12 @@ async function strategyStep(deps: OpportunityDeps, context: Context, state: Oppo
     temperature: 0.2,
     timeoutMs: 40_000,
   });
-  const { strategy } = buildStrategy(proposal, brief);
-  state.strategy = strategy;
-  state.developerAudience = proposal.developerAudience || brief.developerFacing;
   // Exa only with a key and an explicit budget: it is never switched on silently.
   state.exaAvailable = limits.exaSearches > 0 && Boolean(deps.exaApiKey ?? getExaApiKey());
+  const { strategy } = buildStrategy(proposal, brief, state.exaAvailable);
+  state.strategy = strategy;
+  state.strategyVersion = STRATEGY_VERSION;
+  state.developerAudience = proposal.developerAudience || brief.developerFacing;
 
   const founderNamed = brief.founderCompetitors.map(parseFounderCompetitor);
   const suggestions = [
@@ -481,6 +509,81 @@ async function strategyStep(deps: OpportunityDeps, context: Context, state: Oppo
   }
   state.competitors = verified.slice(0, 10);
   state.substitutes = proposal.manualSubstitutes.map((item) => item.trim().slice(0, 160)).filter(Boolean).slice(0, 3);
+}
+
+/* -------------------------------- competitors ----------------------------- */
+
+/**
+ * Reads each verified competitor's homepage (usually cached from the strategy
+ * step) and its linked pricing page, then profiles them in one model call.
+ * Every claim is checked against those pages. Never fails the run: without
+ * profiles, competitors are still listed with their own positioning.
+ */
+async function competitorStep(deps: OpportunityDeps, context: Context, state: OpportunityState) {
+  const limits = limitsFor(deps);
+  const competitors = (state.competitors ?? []).filter((item) => item.url && item.basis === "public").slice(0, limits.competitorChecks);
+  if (competitors.length === 0) return;
+  const items: CompetitorPages[] = [];
+  let pricingReads = 0;
+  try {
+    for (const competitor of competitors) {
+      if (timeLeft(deps) < RESERVE_MS * 2) {
+        addLimitation(state, "Not every competitor's pricing could be checked in time.");
+        break;
+      }
+      const home = await readPage(deps, context, state, competitor.url!);
+      if (!("page" in home) || looksAddressedToAi(home.page.content)) continue;
+      const pages = [{ url: home.page.url, content: home.page.content }];
+      const pricing = pricingLink(home.page.url, home.page.links);
+      if (pricing && pricingReads < limits.pricingReads) {
+        pricingReads += 1;
+        const read = await readPage(deps, context, state, pricing).catch(() => null);
+        if (read && "page" in read && !looksAddressedToAi(read.page.content)) pages.push({ url: read.page.url, content: read.page.content });
+      }
+      items.push({ competitor, pages });
+    }
+    if (items.length === 0) return;
+    const raw = await callModel(deps, context, state, {
+      schema: competitorProfilesSchema,
+      name: "competitor_profiles",
+      messages: competitorProfileMessages(context.brief, items),
+      maxOutputTokens: 4_000,
+      temperature: 0,
+      timeoutMs: 40_000,
+    });
+    const profiles = new Map(items.map((item, index) => [item.competitor.name, verifyProfile(raw.profiles.find((profile) => profile.id.trim().toUpperCase() === `P${index + 1}`), item, context.brief)]));
+    state.competitors = (state.competitors ?? []).map((competitor) => (profiles.has(competitor.name) ? { ...competitor, profile: profiles.get(competitor.name)! } : competitor));
+  } catch (error) {
+    const appError = toAppError(error);
+    deps.log?.("competitor profiles skipped", { code: appError.code });
+    addLimitation(state, "Competitor capabilities and pricing couldn't be compared in this run; positioning is from their homepages only.");
+  }
+}
+
+/* ---------------------------------- market -------------------------------- */
+
+/** Pain points, gaps and experiments from this run's verified material. Never fails the run. */
+async function marketStep(deps: OpportunityDeps, context: Context, state: OpportunityState, research: OpportunityResearch): Promise<MarketSynthesis | null> {
+  const refs = evidenceRefs(research.opportunities);
+  const strategy = research.strategy;
+  const input = {
+    brief: context.brief,
+    audience: `${buyerModelLabel(strategy.archetype, state.developerAudience ?? false)}. Buyer: ${strategy.buyer}. User: ${strategy.endUser}.`,
+    opportunities: research.opportunities,
+    competitors: research.competitors,
+    substitutes: research.substitutes,
+  };
+  if (!refs.length && !research.opportunities.length && !research.competitors.length) {
+    return { painPoints: [], gaps: [], experiments: [], limitations: ["This run found no verified material to build market intelligence from."] };
+  }
+  try {
+    const { messages, others } = synthesisMessages(input, refs);
+    const raw = await callModel(deps, context, state, { schema: synthesisSchema, name: "market_synthesis", messages, maxOutputTokens: 4_000, temperature: 0.2, timeoutMs: 40_000 });
+    return verifySynthesis(raw, input, refs, others);
+  } catch (error) {
+    deps.log?.("market synthesis skipped", { code: toAppError(error).code });
+    return { painPoints: [], gaps: [], experiments: [], limitations: ["Market synthesis couldn't run in this research; findings below are unaffected."] };
+  }
 }
 
 /* ---------------------------------- plan ---------------------------------- */
@@ -665,7 +768,7 @@ async function triageStep(deps: OpportunityDeps, context: Context, state: Opport
     if (pending.length === 0) return true;
     if (timeLeft(deps) < RESERVE_MS) return false;
     // Leave enough model calls for at least two assessment batches.
-    if (limits.llmCalls - state.usage!.llmCalls <= 2) {
+    if (limits.llmCalls - state.usage!.llmCalls <= 3) {
       addLimitation(state, "The model budget didn't allow screening every candidate; unscreened ones were kept in priority order.");
       for (const source of pending) state.triaged![source.key] = "unscreened";
       return true;
@@ -700,7 +803,7 @@ function selectForAssessment(deps: OpportunityDeps, state: OpportunityState) {
     } else kept.push(source);
   }
   state.triagedOut = triagedOut;
-  const assessCapacity = Math.min(limits.sourcesAssessed, Math.max(0, limits.llmCalls - state.usage!.llmCalls) * ASSESS_BATCH);
+  const assessCapacity = Math.min(limits.sourcesAssessed, Math.max(0, limits.llmCalls - 1 - state.usage!.llmCalls) * ASSESS_BATCH);
   let readBudget = Math.max(0, limits.scrapes - state.usage!.firecrawlScrapes);
   const selected: FoundSource[] = [];
   let notAssessed = 0;
@@ -863,7 +966,8 @@ async function assessStep(deps: OpportunityDeps, context: Context, state: Opport
   let pending = sources.map((source, index) => ({ id: sourceId(index), source })).filter((item) => !state.assessments![item.source.key]);
   while (pending.length > 0) {
     if (Object.keys(state.assessments).length > 0 && timeLeft(deps) < ASSESS_RESERVE_MS) return false;
-    if (!canSpend(state.usage!, limits, "llm")) {
+    // One model call stays reserved for the market synthesis.
+    if (!canSpend(state.usage!, { ...limits, llmCalls: limits.llmCalls - 1 }, "llm")) {
       addLimitation(state, "The model budget ran out before every selected source was assessed.");
       for (const item of pending) state.assessments[item.source.key] = { skipped: true };
       return true;
@@ -994,11 +1098,13 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
 
 export const PHASE_LABELS = {
   strategy: "Working out who buys this and where to look",
+  competitors: "Checking competitors and their pricing",
   plan: "Planning searches for customers, demand and channels",
   search: "Searching",
   triage: "Screening what the searches found",
   read: "Reading sources",
   assess: "Verifying and qualifying findings",
+  market: "Preparing recommendations",
   done: "Complete",
 } as const;
 
@@ -1009,6 +1115,10 @@ export type OpportunityView = {
   updatedAt: string;
   progress: { competitors: number; queriesPlanned: number; queriesRun: number; sourcesFound: number; sourcesToRead: number; sourcesRead: number; sourcesAssessed: number; sourcesSelected: number };
   result: OpportunityResearch | null;
+  /** What earlier steps already verified, while the run continues. Null once complete. */
+  live: { strategy: ResearchStrategy | null; developerAudience: boolean; competitors: Competitor[]; substitutes: string[] } | null;
+  /** A worker holds the run right now. */
+  working: boolean;
   error: { code: string; title: string; message: string; retryable: boolean } | null;
 };
 
@@ -1016,7 +1126,7 @@ export function toOpportunityView(run: ResearchRun): OpportunityView {
   const state = parseState(run.state);
   const result = run.status === "completed" ? opportunityResearchSchema.safeParse(run.result) : null;
   const outdated = run.status === "completed" && !result?.success && (run.result as { version?: unknown } | null)?.version !== OPPORTUNITY_SCHEMA_VERSION;
-  const phase: OpportunityView["phase"] = run.step === "plan" ? (state.phase ?? "strategy") : run.step === "read" ? (state.readPhase === "read" ? "read" : "triage") : run.step;
+  const phase: OpportunityView["phase"] = run.step === "plan" ? (state.phase ?? "strategy") : run.step === "read" ? (state.readPhase === "read" ? "read" : "triage") : run.step === "assess" && state.assessDone ? "market" : run.step;
   const found = state.found ?? [];
   return {
     status: run.status === "completed" && !result?.success ? "failed" : run.status,
@@ -1034,6 +1144,8 @@ export function toOpportunityView(run: ResearchRun): OpportunityView {
       sourcesAssessed: Object.keys(state.assessments ?? {}).length,
     },
     result: result?.success ? result.data : null,
+    live: run.status === "completed" ? null : { strategy: state.strategy ?? null, developerAudience: state.developerAudience ?? false, competitors: state.competitors ?? [], substitutes: state.substitutes ?? [] },
+    working: Boolean(run.leaseExpiresAt && Date.parse(run.leaseExpiresAt) > Date.now()),
     error: run.error
       ? { code: run.error.code, title: ERROR_CATALOG[run.error.code]?.title ?? "Research didn't finish", message: run.error.message, retryable: run.error.retryable }
       : outdated

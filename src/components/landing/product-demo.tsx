@@ -203,7 +203,7 @@ export function ProductDemo() {
         <p className="mt-5 flex items-start gap-2 text-sm leading-relaxed text-muted">
           <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-leaf" />
           <span>
-            Every part starts free, with a preview of customers, fixes and your new hero section.{" "}
+            Explorer includes a full website review, one research run and up to three complete opportunities.{" "}
             <a href="#pricing" className="font-semibold text-ink underline decoration-sun decoration-2 underline-offset-4 hover:decoration-ink">
               See what&apos;s in each plan
             </a>

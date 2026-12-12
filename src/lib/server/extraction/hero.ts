@@ -87,7 +87,7 @@ export function parseProbe(value: unknown): ProbeItem[] | null {
 }
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
-const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+const clean = (text: string) => text.replace(/(?<=\p{Ll}[.!?])(?=\p{Lu})/gu, " ").replace(/\s+/g, " ").trim();
 /** Buttons often carry arrows or icons as text. */
 const cleanCta = (text: string) => clean(text.replace(/[→↗›»➔➜⟶↘]+/g, " "));
 const isWordy = (text: string) => /\p{L}{2,}/u.test(text) && (text.match(/\p{L}/gu)?.length ?? 0) >= text.replace(/\s/g, "").length * 0.5;

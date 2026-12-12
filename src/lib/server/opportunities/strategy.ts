@@ -27,7 +27,7 @@ export const strategyProposalSchema = z.object({
   archetype: z
     .enum(PRODUCT_ARCHETYPES)
     .describe(
-      "developer_infrastructure: bought by engineers to build software (APIs, SDKs, hosting). business_saas: bought by business teams (marketing, sales, operations), even if it has an API. local_business: sold to local shops or services. consumer_app: used by individuals for themselves.",
+      "Who PAYS, judged from the site's pricing, sign-up flow and wording. developer_infrastructure: bought by engineers to build software (APIs, SDKs, hosting). business_saas: bought by companies or teams (marketing, sales, operations), even if it has an API. local_business: sold to local shops or services. prosumer_tool: individuals pay for it themselves to pursue a serious hobby, trade, side business or craft (e.g. traders, creators, freelancers); there is no company buyer. consumer_app: everyday individuals using it for personal life. marketplace: connects two sides (e.g. buyers and sellers) and earns from transactions or listings.",
     ),
   developerAudience: z.boolean().describe("True if developers are a significant secondary audience (e.g. it has a public API that customers build on)."),
   businessModel: z.string().describe("How it makes money, from the pricing shown. 'unknown' if not shown."),
@@ -45,7 +45,7 @@ export const strategyProposalSchema = z.object({
         evidenceToLookFor: z.string().describe("What their own website would say that shows the workflow, e.g. 'services page listing campaign tracking and reporting for clients'."),
       }),
     )
-    .describe("2 to 4 customer segments to test. Hypotheses: businesses that would plausibly pay, identifiable from their own websites."),
+    .describe("2 to 4 customer segments to test. Hypotheses: businesses that would plausibly pay, identifiable from their own websites. For a marketplace, the supply-side businesses. Return an empty list for prosumer_tool and consumer_app: individuals are never researched as accounts."),
   categoryTerms: z.array(z.string()).describe("2 to 6 short phrases naming this product category, e.g. 'url shortener', 'link management'."),
   ...competitorProposalSchema.shape,
 });
@@ -56,6 +56,7 @@ export function strategyMessages(brief: ProductBrief) {
 
 Rules:
 - Base everything on the product description. Where it doesn't say, choose the most likely answer and keep it general; never invent customers, numbers or facts about the company.
+- Decide who PAYS before anything else. Individuals who pay for a tool for their own trading, creating or freelancing are prosumer_tool, not business_saas, even when the site sounds professional.
 - Segments are hypotheses to test, not findings. Pick businesses whose own websites would show the workflow, and that could plausibly pay the stated price.
 - Prefer segments the founder could not trivially list themselves: specific business types with a specific workflow, not "small businesses".
 - Competitors: only products you are confident exist and that genuinely overlap. Never the product itself. Give a homepage only when you are sure of the exact domain. No market share or size.
@@ -89,11 +90,17 @@ export function sourcePolicy(archetype: ProductArchetype, developerAudience: boo
   return { firecrawl_web: base.firecrawl_web, exa, hackernews: base.hackernews, github: base.github };
 }
 
-/** Exa finds companies by what they do; used only to discover potential customer accounts. */
+/**
+ * Exa searches by meaning. For business buyers it finds companies by what
+ * they do; for individual buyers it finds public discussions and the
+ * publications and communities they follow. Never people as accounts.
+ */
 function exaPolicy(archetype: ProductArchetype, available: boolean): SourcePolicy["exa"] {
   if (!available) return { tracks: [], reason: "Not used: Exa isn't configured or has no budget for this run." };
-  if (archetype === "consumer_app") return { tracks: [], reason: "Not used: individual consumers are never researched as accounts." };
-  return { tracks: ["customers"], reason: "Semantic company search finds businesses by what they do, without vendor pages or listicles. Takes some customer searches from the web budget, never adds to it." };
+  if (archetype === "consumer_app" || archetype === "prosumer_tool") {
+    return { tracks: ["demand", "distribution"], reason: "Semantic search finds public discussions where individuals describe the problem, and the publications and communities they follow. Individuals are never researched as accounts. Takes searches from the web budget, never adds to it." };
+  }
+  return { tracks: ["customers", "distribution"], reason: "Semantic company search finds businesses by what they do, without vendor pages or listicles, and the partners that reach them. Takes searches from the web budget, never adds to it." };
 }
 
 function basePolicy(archetype: ProductArchetype, developerAudience: boolean): Omit<SourcePolicy, "exa"> {
@@ -126,6 +133,22 @@ function basePolicy(archetype: ProductArchetype, developerAudience: boolean): Om
         hackernews: { tracks: [], reason: "Not used: few consumers of this kind of product are there." },
         github: { tracks: [], reason: "Not used: not relevant to consumer apps." },
       };
+    case "prosumer_tool":
+      return {
+        firecrawl_web: { tracks: ["demand", "distribution"], reason: "Individual buyers describe their problems in public forums and follow niche publications, creators and communities. Individuals are never researched as accounts." },
+        hackernews: developerAudience
+          ? { tracks: ["demand"], reason: "Technical users of this kind of tool sometimes discuss it on Hacker News; kept small." }
+          : { tracks: [], reason: "Not used: these buyers rarely discuss purchases there." },
+        github: developerAudience
+          ? { tracks: ["distribution"], reason: "Only for integration openings with open-source projects these users run." }
+          : { tracks: [], reason: "Not used: GitHub issues are about building software, not buying it." },
+      };
+    case "marketplace":
+      return {
+        firecrawl_web: { tracks: ["customers", "demand", "distribution"], reason: "Supply-side businesses show themselves on their own sites; buyers ask in public forums; directories and partners reach both sides." },
+        hackernews: { tracks: [], reason: "Not used: marketplace participants rarely discuss purchases there." },
+        github: { tracks: [], reason: "Not used: not relevant to marketplaces." },
+      };
   }
 }
 
@@ -138,6 +161,8 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
     business_saas: { customers: 0.45, demand: 0.3, distribution: 0.25 },
     local_business: { customers: 0.5, demand: 0.2, distribution: 0.3 },
     consumer_app: { customers: 0, demand: 0.55, distribution: 0.45 },
+    prosumer_tool: { customers: 0, demand: 0.5, distribution: 0.5 },
+    marketplace: { customers: 0.4, demand: 0.3, distribution: 0.3 },
   };
   // Largest-remainder allocation keeps the combined Firecrawl + Exa plan
   // inside the one approved paid-search ceiling, even when shares round up.
@@ -160,21 +185,27 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
   // search, and hold back look-ups so every GitHub result can be checked before it counts.
   const repoHold = githubTracks.length > 0 && limits.githubSearches >= 2 ? Math.min(limits.repoChecks ?? 0, limits.githubSearches - 1) : 0;
   const githubPool = limits.githubSearches - repoHold;
-  // Exa replaces customer web searches one for one (so the search count never grows),
-  // keeping at least one web search when there are two or more, in case Exa fails.
-  const customerWeb = web("customers");
-  const exa = allowed("exa", "customers") ? Math.min(limits.exaSearches ?? 0, customerWeb >= 2 ? customerWeb - 1 : customerWeb) : 0;
+  // Exa replaces web searches one for one (so the search count never grows), on the
+  // tracks its policy allows, filling the most important track first and keeping at
+  // least one web search in a track that has two or more, in case Exa fails.
+  const exaFor: Record<ResearchTrack, number> = { customers: 0, demand: 0, distribution: 0 };
+  let exaLeft = limits.exaSearches ?? 0;
+  for (const track of tracks.filter((item) => allowed("exa", item))) {
+    const room = web(track) >= 2 ? web(track) - 1 : web(track);
+    exaFor[track] = Math.min(exaLeft, room);
+    exaLeft -= exaFor[track];
+  }
   return {
-    customers: { firecrawl_web: customerWeb - exa, exa, hackernews: 0, github: 0 },
+    customers: { firecrawl_web: web("customers") - exaFor.customers, exa: exaFor.customers, hackernews: 0, github: 0 },
     demand: {
-      firecrawl_web: web("demand"),
-      exa: 0,
+      firecrawl_web: web("demand") - exaFor.demand,
+      exa: exaFor.demand,
       hackernews: allowed("hackernews", "demand") ? (archetype === "developer_infrastructure" ? limits.hnSearches : Math.min(3, limits.hnSearches)) : 0,
       github: allowed("github", "demand") && githubPool > 0 ? Math.ceil(githubPool / githubTracks.length) : 0,
     },
     distribution: {
-      firecrawl_web: web("distribution"),
-      exa: 0,
+      firecrawl_web: web("distribution") - exaFor.distribution,
+      exa: exaFor.distribution,
       hackernews: 0,
       github: allowed("github", "distribution") && githubPool > 0 ? Math.max(1, Math.floor(githubPool / githubTracks.length)) : 0,
     },
@@ -182,14 +213,16 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
 }
 
 /** Turns the model's proposal into the stored strategy, with founder overrides and the deterministic source policy. */
-export function buildStrategy(proposal: StrategyProposal, brief: ProductBrief): { strategy: ResearchStrategy; policy: SourcePolicy } {
+export function buildStrategy(proposal: StrategyProposal, brief: ProductBrief, exaAvailable = false): { strategy: ResearchStrategy; policy: SourcePolicy } {
   let archetype = proposal.archetype;
   // The founder knows who they sell to.
   if (brief.customerType === "developers") archetype = "developer_infrastructure";
   else if (brief.customerType === "consumers") archetype = "consumer_app";
-  else if (brief.customerType === "businesses" && archetype === "consumer_app") archetype = "business_saas";
+  else if (brief.customerType === "prosumers") archetype = "prosumer_tool";
+  else if (brief.customerType === "marketplace") archetype = "marketplace";
+  else if (brief.customerType === "businesses" && (archetype === "consumer_app" || archetype === "prosumer_tool")) archetype = "business_saas";
   const developerAudience = proposal.developerAudience || brief.developerFacing;
-  const policy = sourcePolicy(archetype, developerAudience);
+  const policy = sourcePolicy(archetype, developerAudience, exaAvailable);
   const own = normalizeForMatch(brief.name);
   const clean = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
   const categoryTerms = [...new Set(proposal.categoryTerms.map((term) => clean(term.toLowerCase(), 60)).filter((term) => term.length >= 3 && normalizeForMatch(term) !== own))].slice(0, 6);
@@ -205,7 +238,7 @@ export function buildStrategy(proposal: StrategyProposal, brief: ProductBrief): 
       workflows: proposal.workflows.map((item) => clean(item, 200)).filter(Boolean).slice(0, 5),
       acquisitionChannels: proposal.acquisitionChannels.map((item) => clean(item, 200)).filter(Boolean).slice(0, 5),
       segments:
-        archetype === "consumer_app"
+        archetype === "consumer_app" || archetype === "prosumer_tool"
           ? []
           : proposal.segments
               .filter((segment) => segment.name.trim() && segment.workflow.trim())
@@ -225,7 +258,7 @@ export function strategyForPrompt(strategy: ResearchStrategy): string {
       `Buyer: ${strategy.buyer}. End user: ${strategy.endUser}.`,
       `Buying process: ${strategy.buyingProcess}`,
       `Workflows it improves: ${strategy.workflows.join("; ") || "unknown"}`,
-      `Customer segment hypotheses:\n${strategy.segments.map((segment) => `  ${segment.id}: ${segment.name}. Workflow: ${segment.workflow}. Evidence: ${segment.evidenceToLookFor}`).join("\n") || "  none (consumer product)"}`,
+      `Customer segment hypotheses:\n${strategy.segments.map((segment) => `  ${segment.id}: ${segment.name}. Workflow: ${segment.workflow}. Evidence: ${segment.evidenceToLookFor}`).join("\n") || "  none (individual buyers are never researched as accounts)"}`,
       `Category terms: ${strategy.categoryTerms.join(", ") || "none"}`,
     ].join("\n"),
   );

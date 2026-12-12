@@ -52,11 +52,12 @@ export function validSourceKeys(index: SourceIndex, keys: string[]): string[] {
 
 /** True when every fragment of the quote is found in one of the cited sources (or any source if none cited). */
 export function verifyEvidence(index: SourceIndex, evidence: string, cited: string[]): boolean {
+  if ((evidence.match(/[“]/gu)?.length ?? 0) !== (evidence.match(/[”]/gu)?.length ?? 0) || (evidence.match(/"/gu)?.length ?? 0) % 2 !== 0) return false;
   const fragments = evidence
     .split(/\.{3}|…/)
     .map((fragment) => normalizeForMatch(fragment).replace(/^["']+|["']+$/g, "").trim())
     .filter((fragment) => fragment.length > 0);
-  if (fragments.length === 0 || fragments.join(" ").length < 3) return false;
+  if (fragments.length === 0 || (fragments.join(" ").match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 3) return false;
 
   const haystacks = (cited.length > 0 ? cited : [...index.keys]).map((key) => index.text.get(key) ?? "");
   return haystacks.some((haystack) => fragments.every((fragment) => haystack.includes(fragment)));

@@ -229,7 +229,7 @@ describe("Exa provider", () => {
     expect(items[0]).toMatchObject({ provider: "exa", url: "https://agency.example/services", title: "Agency", snippet: "", body: null, author: null, publishedAt: null, meta: { pageDomain: "agency.example" } });
   });
 
-  it("replaces customer web searches one for one, keeping a web fallback, and is never used for consumers", () => {
+  it("replaces web searches one for one, customers first, keeping a web fallback, and never profiles consumers", () => {
     const limits = { webSearches: 8, hnSearches: 3, githubSearches: 2, exaSearches: 5 };
     const without = trackQuotas("business_saas", sourcePolicy("business_saas", true, false), limits);
     const withExa = trackQuotas("business_saas", sourcePolicy("business_saas", true, true), limits);
@@ -237,8 +237,11 @@ describe("Exa provider", () => {
     expect(withExa.customers.exa + withExa.customers.firecrawl_web).toBe(without.customers.firecrawl_web);
     expect(withExa.customers.firecrawl_web).toBeGreaterThanOrEqual(1);
     expect(withExa.demand).toEqual(without.demand);
-    expect(withExa.distribution).toEqual(without.distribution);
-    expect(sourcePolicy("consumer_app", false, true).exa.tracks).toEqual([]);
+    // Leftover Exa searches go to distribution partners, still one for one.
+    expect(withExa.distribution.exa + withExa.distribution.firecrawl_web).toBe(without.distribution.firecrawl_web);
+    expect(withExa.distribution.firecrawl_web).toBeGreaterThanOrEqual(1);
+    // Individuals: discussions and channels only, never accounts.
+    expect(sourcePolicy("consumer_app", false, true).exa.tracks).toEqual(["demand", "distribution"]);
   });
 });
 
@@ -449,7 +452,8 @@ describe("budget", () => {
 
   it("states the maximum cost of a run under default limits", () => {
     const max = maximumRunCost();
-    expect(max.credits).toBe(32);
+    // 8 searches × 2 credits + 22 page reads (competitor homepages, pricing pages and sources)
+    expect(max.credits).toBe(38);
     expect(max.usd).toBeLessThan(1);
   });
 });

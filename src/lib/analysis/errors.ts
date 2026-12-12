@@ -20,6 +20,7 @@ export const ERROR_CODES = [
   "storage_failed",
   "not_found",
   "forbidden",
+  "workspace_limit",
   "internal",
 ] as const;
 
@@ -134,6 +135,12 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorInfo> = {
   forbidden: {
     title: "That request wasn't allowed",
     message: "Refresh the page and try again.",
+    retryable: false,
+    httpStatus: 403,
+  },
+  workspace_limit: {
+    title: "Your Explorer workspace is ready",
+    message: "Explorer includes one active workspace. Open it from My workspaces, or use Founder Pass to analyse another product.",
     retryable: false,
     httpStatus: 403,
   },

@@ -18,15 +18,18 @@ type Plan = {
 
 const plans: Plan[] = [
   {
-    name: "Free",
+    name: "Explorer",
     price: "$0",
     cadence: "no card needed",
     summary: "Understand your product and test one real opportunity search.",
     features: [
       "Product understanding",
+      "One active product workspace",
       "Website review and first improvements",
-      "Customer segment hypotheses",
-      "One research run with two-opportunity preview",
+      "One free opportunity research run, on our servers",
+      "Three qualified opportunities with evidence and editable drafts",
+      "Verified competitors, one pain point and one experiment",
+      "Track up to three opportunities",
       "Pre-researched example workspace",
     ],
     cta: "Analyse my website",
@@ -39,11 +42,11 @@ const plans: Plan[] = [
     summary: "Turn evidence into a focused customer workflow.",
     lead: "Everything in Free, plus",
     features: [
-      "Full potential customer, demand and distribution results",
+      "All qualified results from completed research",
       "Five additional research credits, one per new analysis",
-      "Evidence and editable outreach drafts",
-      "Verified competitor positioning and market experiments",
-      "Opportunity tracker and notes",
+      "Competitor capabilities and published pricing, quoted from their pages",
+      "Every pain point, market gap and experiment",
+      "Unlimited tracker, notes, statuses and CSV export",
       "CSV export",
     ],
     cta: "Start with a free analysis",

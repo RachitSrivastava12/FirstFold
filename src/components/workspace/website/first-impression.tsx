@@ -6,6 +6,7 @@ import type { Hero } from "@/lib/intelligence/hero";
 import type { WebsiteAssessment } from "@/lib/intelligence/schema";
 import { formatDate } from "@/lib/workspace/format";
 import { cn } from "@/lib/utils";
+import { normalizeHeroSpacing } from "@/lib/workspace/website-presentation";
 
 type HeroCopy = {
   eyebrow: string | null;
@@ -26,7 +27,7 @@ export function resolveHero(homepage: HomepageView | null, assessment: WebsiteAs
     const reliable = hero.method === "rendered" && hero.confidence !== "low";
     return {
       eyebrow: hero.eyebrow,
-      headline: hero.headline,
+      headline: normalizeHeroSpacing(hero.headline),
       supporting: hero.supporting,
       primaryCta: hero.primaryCta,
       secondaryCta: hero.secondaryCta,

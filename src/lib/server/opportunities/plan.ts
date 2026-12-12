@@ -36,7 +36,7 @@ export const researchPlanSchema = z.object({
         angle: z.enum(ANGLES).describe("customers: segment_workflow. demand: the signal sought. distribution: the channel type sought."),
         provider: z.enum(PROVIDER_CHOICES),
         segmentId: z.string().describe('customers track: the segment ID tested, e.g. "S1". Empty otherwise.'),
-        query: z.string().describe("Hacker News: 2 to 5 keywords. GitHub: 3 to 7 keywords. Web: 4 to 12 words. Exa: one sentence describing the company, 6 to 20 words."),
+        query: z.string().describe("Hacker News: 2 to 5 keywords. GitHub: 3 to 7 keywords. Web: 4 to 12 words. Exa: one sentence describing the page to find (a company, a discussion or a channel), 6 to 20 words."),
         rationale: z.string().describe("One short sentence: what page this should find."),
       }),
     )
@@ -63,6 +63,7 @@ TRACK customers — find REAL BUSINESSES whose own websites show they run a work
 - Provider exa (only when given an exa quota): describe the kind of company as its own homepage would, in one sentence. Example: "a digital marketing agency that runs paid campaigns and monthly reporting for retail clients".
 
 TRACK demand — find PEOPLE ASKING for a solution right now.
+- Provider exa (only when given an exa demand quota): describe the discussion page itself in one sentence, as it would read. Example for a trading tool: "a forum thread where crypto traders complain their sniping bot executes too slowly and ask what to use instead".
 - explicit_evaluation: "looking for a tool to …", "any recommendations for …", "what do you use for …".
 - alternative_seeking: "alternative to <known competitor>". competitor_dissatisfaction: a complaint about <known competitor>; name only competitors listed.
 - technical_requirement / explicit_evaluation on GitHub: only for developer products; issue titles where a project is choosing or integrating a provider of this kind ("choose email provider").
@@ -72,6 +73,8 @@ TRACK distribution — find CHANNELS WITH A WAY IN.
 - directory: "submit your <category> tool", "add your product <audience> directory".
 - newsletter: "<audience> newsletter sponsorship". community: "<audience> community forum share your tool". integration_marketplace / partner_program: "<platform the buyers use> app marketplace", "<category> partner program".
 - open_source_integration (GitHub only): issue titles asking to add a provider like this one, e.g. "add <competitor> provider support".
+- Provider exa (only when given an exa distribution quota): describe the channel's own page in one sentence. Example: "an independent newsletter for active Solana traders that sells sponsorship slots".
+- For products bought by individuals, prefer communities and publications those individuals already follow; for products bought by businesses, prefer partners, marketplaces and directories those businesses use.
 
 Rules for every track:
 - Use exactly the quotas given; a track with no quota gets no queries.

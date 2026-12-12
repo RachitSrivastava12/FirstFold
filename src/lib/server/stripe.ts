@@ -29,7 +29,7 @@ export async function createCheckout(owner: string, analysisId: string, origin: 
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": String(FOUNDER_PASS_CENTS),
     "line_items[0][price_data][product_data][name]": "FirstFold Founder Pass",
-    "line_items[0][price_data][product_data][description]": "Full opportunity research and five research credits",
+    "line_items[0][price_data][product_data][description]": "All qualified results, full available market intelligence, expanded tracker, CSV export, and five additional research credits",
     "line_items[0][quantity]": "1",
     success_url: `${origin}/analyse/${analysisId}/overview?checkout=success`,
     cancel_url: `${origin}/analyse/${analysisId}/opportunities?checkout=cancelled`,

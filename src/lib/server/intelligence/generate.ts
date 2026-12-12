@@ -349,8 +349,9 @@ export function normalizeWebsiteAssessment(
     }
     let status = entry.status;
     // "Not applicable" only makes sense for pricing.
-    if (status === "not_applicable" && dimension !== "pricing_clarity") status = "insufficient_evidence";
-    return { dimension, status, finding: clip(finding, 600), ...quoted(index, entry.evidence, entry.sources) };
+    if (status === "not_applicable" && (dimension !== "pricing_clarity" || !verifyEvidence(index, entry.evidence, entry.sources) || !/\b(?:not sold|no paid product|no commercial offering)\b/i.test(entry.evidence))) status = "insufficient_evidence";
+    const pricingUnknown = dimension === "pricing_clarity" && entry.status === "not_applicable" && status === "insufficient_evidence";
+    return { dimension, status, finding: pricingUnknown ? sources.some((source) => source.pageType === "pricing") ? "Pricing was not found on the pricing page read." : "A pricing page was not assessed." : clip(finding, 600), ...quoted(index, entry.evidence, entry.sources) };
   });
 
   const strengths = raw.strengths

@@ -4,8 +4,9 @@ import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } fro
 import { opportunityResearchSchema } from "@/lib/intelligence/opportunities";
 import { entitlement, listTracked, saveTracked } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
+import { visibleOpportunityResult } from "@/lib/server/opportunity-access";
 
-const entrySchema = z.object({ opportunityId: z.string().min(8).max(64), status: z.enum(["saved", "contacted", "replied", "dismissed"]), notes: z.string().max(2000), draft: z.string().max(1200) });
+const entrySchema = z.object({ opportunityId: z.string().min(8).max(64), status: z.enum(["saved", "contacted", "replied", "conversation_booked", "customer", "dismissed"]), notes: z.string().max(2000), draft: z.string().max(1200) });
 
 async function context(route: RouteContext<"/api/analyses/[id]/tracker">) {
   const { id } = await route.params;
@@ -13,7 +14,6 @@ async function context(route: RouteContext<"/api/analyses/[id]/tracker">) {
   if (!z.uuid().safeParse(id).success || !owner) throw new AppError("not_found");
   const store = getStore();
   if (!await store.getForOwner(id, owner)) throw new AppError("not_found");
-  if (!(await entitlement(owner)).founderPass) throw new AppError("forbidden", "Founder Pass unlocks the tracker");
   return { id, owner, store };
 }
 
@@ -30,7 +30,9 @@ export async function PUT(request: Request, route: RouteContext<"/api/analyses/[
     if (!parsed.success) throw new AppError("forbidden", "Invalid tracker entry");
     const run = await store.getResearch(id, "opportunities");
     const result = opportunityResearchSchema.safeParse(run?.result);
-    if (!result.success || !result.data.opportunities.some((item) => item.id === parsed.data.opportunityId)) throw new AppError("not_found", "Opportunity not found in this analysis");
+    const paid = (await entitlement(owner)).founderPass;
+    const opportunity = result.success ? visibleOpportunityResult(result.data, paid).opportunities.find((item) => item.id === parsed.data.opportunityId) : null;
+    if (!opportunity) throw new AppError("not_found", "Opportunity not available in this workspace");
     return json({ entry: await saveTracked(id, owner, parsed.data) });
   } catch (error) { return errorResponse(error); }
 }

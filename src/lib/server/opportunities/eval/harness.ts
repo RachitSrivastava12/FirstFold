@@ -62,6 +62,12 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
     } else if (request.name === "opportunity_assessment") {
       const ids = [...user.matchAll(/<source id="(R\d+)"[^>]*?url="([^"]+)"/g)];
       data = { assessments: ids.flatMap(([, id, url]) => (fixture.assessments[url] ? [{ ...fixture.assessments[url], sourceId: id }] : [])) };
+    } else if (request.name === "competitor_profiles") {
+      // No scripted profiles: every competitor gets an empty (unverified) profile.
+      const ids = [...user.matchAll(/<competitor id="(P\d+)"/g)];
+      data = { profiles: ids.map(([, id]) => ({ id, audience: "", capabilities: [], pricingModel: "not_published", pricingSummary: "", pricingQuote: "", sharedCapabilityIds: [] })) };
+    } else if (request.name === "market_synthesis") {
+      data = { painPoints: [], gaps: [], experiments: [] };
     } else throw new Error(`unscripted model call ${request.name}`);
     return { data: request.schema.parse(data), usage };
   };

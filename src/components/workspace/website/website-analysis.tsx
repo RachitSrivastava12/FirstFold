@@ -7,6 +7,7 @@ import { FixList, Strengths } from "@/components/workspace/website/fixes";
 import { HealthCheck } from "@/components/workspace/website/health-check";
 import { MessagingTransformation } from "@/components/workspace/website/messaging";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
+import { presentWebsite } from "@/lib/workspace/website-presentation";
 
 /**
  * The Website Analysis page body. With a website review (schema version 2)
@@ -15,10 +16,11 @@ import type { AnalysisSnapshot } from "@/lib/analysis/types";
  */
 export function WebsiteAnalysis({ snapshot }: { snapshot: AnalysisSnapshot }) {
   const sources = toSourceMap(snapshot.sources);
-  const assessment = snapshot.website;
+  const assessment = snapshot.website ? presentWebsite(snapshot.website, snapshot.homepage, snapshot.sources) : null;
 
   return (
     <div className="workspace-container py-8 sm:py-10">
+      <p className="mb-5 text-xs text-muted">This review checks what your site says and shows. Performance and outcome claims have not been independently tested.</p>
       <FirstImpression domain={snapshot.domain} homepage={snapshot.homepage} assessment={assessment} />
 
       {assessment ? (

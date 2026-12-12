@@ -4,7 +4,7 @@ import { getSupabaseConfig } from "@/lib/server/env";
 
 export const FOUNDER_PASS_CENTS = 1900;
 export const FOUNDER_PASS_CREDITS = 5;
-export type TrackerStatus = "saved" | "contacted" | "replied" | "dismissed";
+export type TrackerStatus = "saved" | "contacted" | "replied" | "conversation_booked" | "customer" | "dismissed";
 export type TrackedOpportunity = { opportunityId: string; status: TrackerStatus; notes: string; draft: string; updatedAt: string };
 type Entitlement = { founderPass: boolean; credits: number; freeResearchUsed: boolean };
 
@@ -87,11 +87,26 @@ export async function saveTracked(analysisId: string, owner: string, row: Omit<T
   const updatedAt = new Date().toISOString();
   const client = db();
   if (!client) {
+    const key = `${owner}:${analysisId}:${row.opportunityId}`;
+    if ((!local.tracker.has(key) || local.tracker.get(key)!.status === "dismissed") && row.status !== "dismissed" && [...local.tracker.entries()].filter(([item, value]) => item.startsWith(`${owner}:`) && value.status !== "dismissed").length >= 3 && !(await entitlement(owner)).founderPass) {
+      throw new AppError("budget_exceeded", "Explorer can track three opportunities. Founder Pass removes this limit.");
+    }
     const saved = { ...row, updatedAt };
-    local.tracker.set(`${owner}:${analysisId}:${row.opportunityId}`, saved);
+    local.tracker.set(key, saved);
     return saved;
   }
-  const { error } = await client.from("saved_opportunities").upsert({ analysis_id: analysisId, owner_hash: owner, opportunity_id: row.opportunityId, status: row.status, notes: row.notes, draft: row.draft, updated_at: updatedAt }, { onConflict: "analysis_id,opportunity_id" });
+  const { data, error } = await client.rpc("save_tracked_opportunity", { p_analysis: analysisId, p_owner: owner, p_id: row.opportunityId, p_status: row.status, p_notes: row.notes, p_draft: row.draft });
   check(error, "save tracked opportunity");
+  if (data === "limit") throw new AppError("budget_exceeded", "Explorer can track three opportunities. Founder Pass removes this limit.");
+  if (data !== "saved") throw new AppError("forbidden", "Could not save this opportunity");
   return { ...row, updatedAt };
+}
+
+/** Explorer's tracker slots in use: active (not dismissed) saves across the owner's workspaces. */
+export async function countActiveTracked(owner: string): Promise<number> {
+  const client = db();
+  if (!client) return [...local.tracker.entries()].filter(([key, row]) => key.startsWith(`${owner}:`) && row.status !== "dismissed").length;
+  const { count, error } = await client.from("saved_opportunities").select("opportunity_id", { count: "exact", head: true }).eq("owner_hash", owner).neq("status", "dismissed");
+  check(error, "count tracked opportunities");
+  return count ?? 0;
 }

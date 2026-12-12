@@ -66,7 +66,8 @@ describe("offline evaluation on labelled fixtures", () => {
     expect(Object.values(metrics.byLabel).reduce((sum, value) => sum + (value ?? 0), 0)).toBe(result.opportunities.length);
     expect(Object.values(metrics.byTrack).reduce((sum, value) => sum + (value?.qualified ?? 0), 0)).toBe(result.opportunities.length);
     expect(metrics.screenedOut + metrics.triagedOut + metrics.assessed + metrics.eligibleNotAssessed + metrics.repositoriesRejected + (metrics.rejectionReasons.fetch_failed ?? 0)).toBe(metrics.candidatesDiscovered);
-    expect(result.usage.llmCalls).toBe(6);
+    // strategy, competitor profiles, plan, triage, assessment batches, market synthesis
+    expect(result.usage.llmCalls).toBe(8);
     expect(result.usage.actualUsd).toBeNull();
   });
 
@@ -219,7 +220,7 @@ describe("partial failures and budgets", () => {
     const { result, world } = await runOfflineEvaluation(LINKWELL, { modelFailures: 1 });
     const sent = Object.values(world.calls.llm).reduce((sum, count) => sum + count, 0);
     expect(result.usage.llmCalls).toBe(sent);
-    expect(sent).toBe(7);
+    expect(sent).toBe(9);
   });
 
   it("makes no web calls when the web budget is zero", async () => {
@@ -275,7 +276,7 @@ describe("continuation and execution safety", () => {
       phases.push(toOpportunityView(run!).phase);
       if (run?.status === "completed") break;
     }
-    expect(phases).toEqual(["plan", "search", "triage", "read", "assess", "done"]);
+    expect(phases).toEqual(["competitors", "plan", "search", "triage", "read", "assess", "done"]);
     expect(world.calls.llm.research_strategy).toBe(1);
   });
 
