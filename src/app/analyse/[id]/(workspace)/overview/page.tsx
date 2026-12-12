@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { PaymentStatus } from "@/components/workspace/payment-status";
@@ -9,7 +11,11 @@ import { entitlement } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
 import { toOpportunityView } from "@/lib/server/opportunities/pipeline";
 
-export default async function Page({ params, searchParams }: PageProps<"/analyse/[id]/overview">) {
+export default function Page({ params, searchParams }: PageProps<"/analyse/[id]/overview">) {
+  return <Suspense fallback={<WorkspacePageSkeleton />}><Content params={params} searchParams={searchParams} /></Suspense>;
+}
+
+async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overview">) {
   const snapshot = await requireWorkspace(params);
   if (!snapshot) return null;
   const owner = await currentOwnerHash();

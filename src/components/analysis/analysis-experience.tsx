@@ -158,10 +158,7 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
               <span className="sr-only">(opens in a new tab)</span>
             </a>
 
-            <div className="mt-10 max-w-xl rounded-[1.75rem] border border-sand-deep/80 bg-white p-5 shadow-tile sm:p-7">
-              <StageList stages={snapshot.stages} />
-            </div>
-            {productDone && snapshot.profile && <div className="mt-5 max-w-xl rounded-[1.4rem] border border-sun bg-sun-soft p-5" role="status">
+            {productDone && snapshot.profile && <div className="mt-6 max-w-xl rounded-[1.4rem] border border-sun bg-sun-soft p-5" role="status">
               <p className="font-hand text-lg font-bold text-scribble">First useful finding</p>
               <h2 className="mt-1 font-display text-lg font-bold">What {snapshot.profile.productName.value ?? snapshot.domain} promises</h2>
               <p className="mt-2 text-sm leading-relaxed">{snapshot.profile.valueProposition.value ?? snapshot.profile.description.value ?? "The website does not make its core promise clear yet."}</p>
@@ -169,6 +166,9 @@ export function AnalysisExperience({ initial }: { initial: AnalysisSnapshot }) {
               {snapshot.website?.fixes[0] && <p className="mt-3 border-t border-sun pt-3 text-sm"><strong>First change to consider:</strong> {snapshot.website.fixes[0].suggestion}</p>}
               <p className="mt-3 text-xs text-muted">Deeper analysis is still running while this page is open.</p>
             </div>}
+            <div className={`${productDone ? "mt-5" : "mt-10"} max-w-xl rounded-[1.75rem] border border-sand-deep/80 bg-white p-5 shadow-tile sm:p-7`}>
+              <StageList stages={snapshot.stages} />
+            </div>
           </div>
 
           <InvestigationIllustration

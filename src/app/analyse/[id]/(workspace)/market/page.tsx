@@ -1,2 +1,5 @@
 import { redirect } from "next/navigation";
-export default async function Page({ params }: PageProps<"/analyse/[id]/market">) { const { id } = await params; redirect(`/analyse/${id}/intelligence`); }
+import { Suspense } from "react";
+import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
+export default function Page({ params }: PageProps<"/analyse/[id]/market">) { return <Suspense fallback={<WorkspacePageSkeleton />}><Redirect params={params}/></Suspense>; }
+async function Redirect({ params }: { params: PageProps<"/analyse/[id]/market">["params"] }) { const { id } = await params; return redirect(`/analyse/${id}/intelligence`); }

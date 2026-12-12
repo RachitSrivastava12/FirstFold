@@ -5,6 +5,7 @@ create table if not exists public.research_budget (
 );
 alter table public.research_budget enable row level security;
 revoke all on public.research_budget from public, anon, authenticated;
+grant select, insert, update, delete on public.research_budget to service_role;
 
 create or replace function public.reserve_research_budget(p_run_id uuid, p_cost integer, p_cap integer)
 returns boolean language plpgsql set search_path = '' as $$
@@ -58,6 +59,7 @@ alter table public.founder_purchases enable row level security;
 alter table public.research_access enable row level security;
 alter table public.saved_opportunities enable row level security;
 revoke all on public.founder_entitlements, public.founder_purchases, public.research_access, public.saved_opportunities from public, anon, authenticated;
+grant select, insert, update, delete on public.founder_entitlements, public.founder_purchases, public.research_access, public.saved_opportunities to service_role;
 
 -- One purchase grants five full research runs. Repeated webhooks are harmless.
 create or replace function public.grant_founder_pass(p_owner text, p_session text, p_intent text, p_amount integer, p_currency text)
@@ -151,3 +153,4 @@ create index if not exists founder_account_sessions_expiry_idx on public.founder
 alter table public.founder_accounts enable row level security;
 alter table public.founder_account_sessions enable row level security;
 revoke all on public.founder_accounts, public.founder_account_sessions from public, anon, authenticated;
+grant select, insert, update, delete on public.founder_accounts, public.founder_account_sessions to service_role;

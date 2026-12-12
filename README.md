@@ -49,14 +49,14 @@ Apply these additive migrations in filename order **to a local or staging databa
 5. `20261216000000_research_spend_ledger.sql` — per-run provider reservations.
 6. `20261217000000_product_completion.sql` — combined budget, purchases, credits, tracker and account sessions.
 
-Use `supabase db push` against the intended project or apply each SQL file in the Supabase SQL editor. Check the target project before running either command. These migrations enable RLS and revoke `anon`/`authenticated` table access; the server uses the secret key and applies owner checks. Do not expose that key to the browser.
+If earlier files were applied through the SQL Editor, first inspect the actual tables, columns and constraints. SQL Editor changes are absent from CLI migration history; running `supabase db push` against that project can try to replay already-applied files. For the currently connected FirstFold project, object inspection on 12 December 2026 found 12–14 present and 15–17 pending. Apply only the pending files, in order, after staging verification and review. Reconcile migration history separately before using `db push`. These migrations enable RLS and revoke `anon`/`authenticated` table access; the server uses the secret key and applies owner checks. Do not expose that key to the browser.
 
 ## Stripe test setup
 
-1. Create or use a Stripe **test-mode** account. Set `STRIPE_SECRET_KEY=sk_test_…`.
+1. Create or use a Stripe **test-mode** account. Set `STRIPE_SECRET_KEY=sk_test_…`. The app currently sends a server-controlled inline price of USD 19.00 in each Checkout Session. A Dashboard Price ID is not read by this integration; there is no `STRIPE_PRICE_ID` variable.
 2. Add a test webhook endpoint at `https://YOUR_DOMAIN/api/stripe/webhook` for `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Set its `whsec_…` value as `STRIPE_WEBHOOK_SECRET`.
 3. Apply the product migration and deploy the app with HTTPS. From an owned analysis, start checkout and use a Stripe test card. Confirm the paid webhook grants the pass and five credits once, even if the event is replayed.
-4. Verify a fresh research run consumes one credit, resuming consumes zero, and a terminal failure returns the credit. Do not switch to live Stripe keys without implementing and reviewing a live-payment release.
+4. Set `NEXT_PUBLIC_SITE_URL` to the HTTPS deployment origin. Verify a fresh research run consumes one credit, resuming consumes zero, and a terminal failure returns the credit. Do not switch to live Stripe keys without implementing and reviewing a live-payment release.
 
 No Stripe keys are included in the repository. Without credentials, checkout returns a configuration error; it does not simulate payment.
 

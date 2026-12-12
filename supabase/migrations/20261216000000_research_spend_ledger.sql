@@ -40,6 +40,7 @@ create table if not exists public.research_spend (
 
 alter table public.research_spend enable row level security;
 revoke all on table public.research_spend from public, anon, authenticated;
+grant select, insert, update, delete on table public.research_spend to service_role;
 
 comment on table public.research_spend is
   'Paid requests reserved per research run and kind. Written only through reserve_research_spend.';

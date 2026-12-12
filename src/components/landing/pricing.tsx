@@ -40,7 +40,7 @@ const plans: Plan[] = [
     lead: "Everything in Free, plus",
     features: [
       "Full potential customer, demand and distribution results",
-      "Five research credits, one per new website",
+      "Five additional research credits, one per new analysis",
       "Evidence and editable outreach drafts",
       "Verified competitor positioning and market experiments",
       "Opportunity tracker and notes",

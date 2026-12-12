@@ -1,4 +1,6 @@
 import { TrackerExperience } from "@/components/workspace/tracker/tracker-experience";
+import { Suspense } from "react";
+import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { requireWorkspace } from "@/lib/server/workspace";
@@ -7,7 +9,11 @@ import { entitlement } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
 import { toOpportunityView } from "@/lib/server/opportunities/pipeline";
 
-export default async function Page({ params }: PageProps<"/analyse/[id]/tracker">) {
+export default function Page({ params }: PageProps<"/analyse/[id]/tracker">) {
+  return <Suspense fallback={<WorkspacePageSkeleton />}><Content params={params} /></Suspense>;
+}
+
+async function Content({ params }: { params: PageProps<"/analyse/[id]/tracker">["params"] }) {
   const snapshot = await requireWorkspace(params);
   if (!snapshot) return null;
   const owner = await currentOwnerHash();

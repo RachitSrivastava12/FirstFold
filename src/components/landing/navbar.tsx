@@ -30,7 +30,7 @@ export function Navbar() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
-    const desktop = window.matchMedia("(min-width: 48rem)");
+    const desktop = window.matchMedia("(min-width: 64rem)");
     const onResize = () => desktop.matches && setOpen(false);
     window.addEventListener("keydown", onKeyDown);
     desktop.addEventListener("change", onResize);
@@ -54,7 +54,7 @@ export function Navbar() {
           <Logo />
         </a>
 
-        <ul className="hidden items-center gap-1 md:flex">
+        <ul className="hidden items-center gap-1 lg:flex">
           {links.map((link) => (
             <li key={link.href}>
               <a
@@ -73,7 +73,7 @@ export function Navbar() {
           </StartLink>
           <button
             type="button"
-            className="-mr-2 inline-flex size-11 items-center justify-center rounded-full text-ink transition-colors hover:bg-sand md:hidden"
+            className="-mr-2 inline-flex size-11 items-center justify-center rounded-full text-ink transition-colors hover:bg-sand lg:hidden"
             aria-expanded={open}
             aria-controls="mobile-menu"
             onClick={() => setOpen((value) => !value)}
@@ -84,7 +84,7 @@ export function Navbar() {
         </div>
       </nav>
 
-      <div id="mobile-menu" hidden={!open} className="border-t border-sand-deep/70 md:hidden">
+      <div id="mobile-menu" hidden={!open} className="border-t border-sand-deep/70 lg:hidden">
         <ul className="page-container flex flex-col py-3">
           {links.map((link) => (
             <li key={link.href}>
