@@ -24,7 +24,7 @@ export function errorResponse(error: unknown): Response {
       code: appError.code,
       title: info.title,
       // Validation errors carry their own precise, user-facing copy.
-      message: appError.code === "invalid_url" && appError.detail ? appError.detail : info.message,
+      message: (appError.code === "invalid_url" || appError.code === "upgrade_required") && appError.detail ? appError.detail : info.message,
       retryAfterSeconds: appError.retryAfterSeconds,
     },
   };

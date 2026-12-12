@@ -89,7 +89,7 @@ export async function saveTracked(analysisId: string, owner: string, row: Omit<T
   if (!client) {
     const key = `${owner}:${analysisId}:${row.opportunityId}`;
     if ((!local.tracker.has(key) || local.tracker.get(key)!.status === "dismissed") && row.status !== "dismissed" && [...local.tracker.entries()].filter(([item, value]) => item.startsWith(`${owner}:`) && value.status !== "dismissed").length >= 3 && !(await entitlement(owner)).founderPass) {
-      throw new AppError("budget_exceeded", "Explorer can track three opportunities. Founder Pass removes this limit.");
+      throw new AppError("upgrade_required", "Explorer can track three opportunities. Founder Pass removes this limit.");
     }
     const saved = { ...row, updatedAt };
     local.tracker.set(key, saved);
@@ -97,7 +97,7 @@ export async function saveTracked(analysisId: string, owner: string, row: Omit<T
   }
   const { data, error } = await client.rpc("save_tracked_opportunity", { p_analysis: analysisId, p_owner: owner, p_id: row.opportunityId, p_status: row.status, p_notes: row.notes, p_draft: row.draft });
   check(error, "save tracked opportunity");
-  if (data === "limit") throw new AppError("budget_exceeded", "Explorer can track three opportunities. Founder Pass removes this limit.");
+  if (data === "limit") throw new AppError("upgrade_required", "Explorer can track three opportunities. Founder Pass removes this limit.");
   if (data !== "saved") throw new AppError("forbidden", "Could not save this opportunity");
   return { ...row, updatedAt };
 }

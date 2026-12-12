@@ -426,6 +426,23 @@ const pageReadSchema = z.object({ url: z.string(), title: z.string().nullable(),
 /** Fewer words than this is an empty or script-only shell, not a page to quote. */
 const MIN_PAGE_WORDS = 12;
 
+/**
+ * Firecrawl rate-limits per minute. After a 429, every read in this process
+ * waits out the provider's retry-after (when the step has time) instead of
+ * sending more requests, so a throttle never burns the run's read budget.
+ */
+let firecrawlCooldownUntil = 0;
+const MAX_COOLDOWN_WAIT_MS = 15_000;
+
+async function waitForFirecrawl(deps: OpportunityDeps) {
+  const wait = firecrawlCooldownUntil - Date.now();
+  if (wait <= 0) return;
+  if (wait > MAX_COOLDOWN_WAIT_MS || timeLeft(deps) < wait + RESERVE_MS) {
+    throw new AppError("provider_busy", "Firecrawl is cooling down after a rate limit", { retryAfterSeconds: Math.ceil(wait / 1000) });
+  }
+  await (deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))))(wait);
+}
+
 async function readPage(deps: OpportunityDeps, context: Context, state: OpportunityState, url: string): Promise<{ page: PageRead } | { status: "failed" | "unsafe" | "empty" | "skipped" }> {
   const cacheKey = `opp:page:v2:${hash(url)}`;
   const parsed = pageReadSchema.safeParse(await deps.store.getCached(cacheKey));
@@ -439,9 +456,17 @@ async function readPage(deps: OpportunityDeps, context: Context, state: Opportun
   } catch {
     return { status: "unsafe" };
   }
+  await waitForFirecrawl(deps);
   if (!(await reserve(deps, context, state, "scrape"))) return { status: "skipped" };
   const ttl = getResearchLimits().cacheTtlSeconds;
-  const page = await (deps.scrape ?? scrapePage)({ url, fullPage: false, screenshot: false, timeoutMs: PAGE_TIMEOUT_MS, maxAgeMs: ttl * 1000 });
+  let page: Awaited<ReturnType<typeof scrapePage>>;
+  try {
+    page = await (deps.scrape ?? scrapePage)({ url, fullPage: false, screenshot: false, timeoutMs: PAGE_TIMEOUT_MS, maxAgeMs: ttl * 1000 });
+  } catch (error) {
+    const appError = toAppError(error);
+    if (appError.code === "provider_busy") firecrawlCooldownUntil = Math.max(firecrawlCooldownUntil, Date.now() + Math.min(60, appError.retryAfterSeconds ?? 10) * 1000);
+    throw error;
+  }
   try {
     await (deps.assertSafeUrl ?? ((target: string) => assertSafeFetchedUrl(target, deps.lookup)))(page.finalUrl);
   } catch {
@@ -531,13 +556,14 @@ async function competitorStep(deps: OpportunityDeps, context: Context, state: Op
         addLimitation(state, "Not every competitor's pricing could be checked in time.");
         break;
       }
-      const home = await readPage(deps, context, state, competitor.url!);
+      const home = await readPage(deps, context, state, competitor.url!).catch(() => null);
+      if (!home) continue;
       if (!("page" in home) || looksAddressedToAi(home.page.content)) continue;
       const pages = [{ url: home.page.url, content: home.page.content }];
       const pricing = pricingLink(home.page.url, home.page.links);
       if (pricing && pricingReads < limits.pricingReads) {
         pricingReads += 1;
-        const read = await readPage(deps, context, state, pricing).catch(() => null);
+        const read = await readPage(deps, context, state, pricing).catch((error) => (toAppError(error).code === "provider_busy" ? readPage(deps, context, state, pricing).catch(() => null) : null));
         if (read && "page" in read && !looksAddressedToAi(read.page.content)) pages.push({ url: read.page.url, content: read.page.content });
       }
       items.push({ competitor, pages });
@@ -880,6 +906,13 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
 
   for (let index = 0; index < pending.length; index += 2) {
     if (timeLeft(deps) < RESERVE_MS) break;
+    // While Firecrawl cools down, wait in short slices: a throttle is not a failed page.
+    const cooling = firecrawlCooldownUntil - Date.now();
+    if (cooling > 0) {
+      if (timeLeft(deps) < Math.min(cooling, MAX_BACKOFF_MS) + RESERVE_MS) break;
+      await sleep(Math.min(cooling, MAX_BACKOFF_MS));
+      if (firecrawlCooldownUntil > Date.now()) break;
+    }
     await Promise.all(pending.slice(index, index + 2).map(read));
     if (throttled) break;
   }

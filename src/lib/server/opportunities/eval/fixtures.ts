@@ -94,6 +94,7 @@ const BLANK: Omit<RawAssessment, "sourceId"> = {
   submissionQuote: "",
   rulesQuote: "",
   audienceFit: "",
+  audienceMatch: "yes",
   action: "reply_in_thread",
   actionSummary: "",
   messageDraft: "",

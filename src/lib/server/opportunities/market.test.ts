@@ -133,11 +133,18 @@ describe("buyer models", () => {
 });
 
 describe("readable synthesis", () => {
+  it("replaces bracketed and bare ID lists without doubling brackets or names", () => {
+    const opportunities = [demand("o1", "https://forum-a.example/t/1", "my bot keeps missing launches by seconds", "alice")];
+    const refs = evidenceRefs(opportunities);
+    const market = verifySynthesis({ painPoints: [], gaps: [{ observation: "Bots (like E1) and traders like E1 miss launches; K1 (Automated sniping of new token launches) helps (E9).", basis: "evidence", refs: ["E1"] }], experiments: [] }, { brief, audience: "", opportunities, competitors: [competitor], substitutes: [] }, refs, []);
+    expect(market.gaps[0]?.observation).toBe("Bots (like Thread o1 (forum-a.example)) and traders like Thread o1 (forum-a.example) miss launches; Automated sniping of new token launches helps.");
+  });
+
   it("never shows internal IDs to the founder", () => {
     const opportunities = [demand("o1", "https://forum-a.example/t/1", "my bot keeps missing launches by seconds", "alice")];
     const refs = evidenceRefs(opportunities);
     const market = verifySynthesis({ painPoints: [{ problem: "Missed launches (E1)", evidenceIds: ["E1"], addressed: "direct", note: "K1 handles this, unlike P1." }], gaps: [], experiments: [] }, { brief, audience: "", opportunities, competitors: [competitor], substitutes: [] }, refs, []);
     expect(market.painPoints[0].problem).toBe("Missed launches (Thread o1 (forum-a.example))");
-    expect(market.painPoints[0].note).toBe("“Automated sniping of new token launches” handles this, unlike Swiftbot.");
+    expect(market.painPoints[0].note).toBe("Automated sniping of new token launches handles this, unlike Swiftbot.");
   });
 });

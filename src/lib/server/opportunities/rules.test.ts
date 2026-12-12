@@ -376,6 +376,16 @@ describe("commercial qualification", () => {
     if (!("opportunity" in outcome)) throw new Error(JSON.stringify(outcome));
     expect(outcome.opportunity.channel).toMatchObject({ submission: "verified", audienceFit: "Audience described on the page; size not verified." });
   });
+
+  it("rejects a channel the model says reaches a different audience, and never marks a partial match ready", () => {
+    const page = webSource("https://dir.example/submit", "Dir is a directory of marketing tools for agencies and campaign teams tracking links. Submit your tool for review.", { track: "distribution", angle: "directory" });
+    const base = { relation: "distribution_channel" as const, channelType: "directory" as const, demandSignal: "none" as const, quote: "Dir is a directory of marketing tools for agencies and campaign teams", submissionQuote: "Submit your tool for review." };
+    const other = qualify(page, raw({ ...base, audienceMatch: "no", audienceFit: "Institutional investors" }), context);
+    expect(other).toMatchObject({ rejected: { reason: "workflow_without_fit", detail: "Reaches a different audience: Institutional investors" } });
+    const partly = qualify(page, raw({ ...base, audienceMatch: "partly" }), context);
+    if (!("opportunity" in partly)) throw new Error(JSON.stringify(partly));
+    expect(partly.opportunity.label).toBe("worth_checking");
+  });
 });
 
 describe("ranking", () => {

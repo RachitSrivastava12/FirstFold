@@ -72,6 +72,9 @@ export const assessmentSchema = z.object({
       submissionQuote: quote("how to get in: submit, list, sponsor, apply, contribute"),
       rulesQuote: quote("rules about self-promotion or listing requirements"),
       audienceFit: z.string().describe("distribution: who the audience is, in words from the page. Never estimate audience size."),
+      audienceMatch: z
+        .enum(["yes", "partly", "no"])
+        .describe("distribution: do the people this channel reaches pay for products like this (the strategy's buyer)? no if it reaches a different audience (e.g. institutions for a retail tool, developers for a consumer app). yes for other tracks."),
       // Next step
       action: z.enum(ACTION_KINDS).describe("The most appropriate next step for the founder."),
       actionSummary: z.string().describe("One sentence telling the founder what to do and why it fits this source."),

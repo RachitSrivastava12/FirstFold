@@ -21,6 +21,7 @@ export const ERROR_CODES = [
   "not_found",
   "forbidden",
   "workspace_limit",
+  "upgrade_required",
   "internal",
 ] as const;
 
@@ -143,6 +144,12 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorInfo> = {
     message: "Explorer includes one active workspace. Open it from My workspaces, or use Founder Pass to analyse another product.",
     retryable: false,
     httpStatus: 403,
+  },
+  upgrade_required: {
+    title: "This needs Founder Pass",
+    message: "You've used what Explorer includes. Founder Pass adds five research runs and removes the tracker limit.",
+    retryable: false,
+    httpStatus: 402,
   },
   internal: {
     title: "Something went wrong on our side",

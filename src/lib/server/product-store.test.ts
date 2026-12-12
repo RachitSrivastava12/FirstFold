@@ -24,7 +24,7 @@ describe("Explorer tracker cap (in-memory store)", () => {
     const { saveTracked, countActiveTracked } = await import("@/lib/server/product-store");
     const owner = `cap-${Math.random()}`;
     for (const id of ["opp-00001", "opp-00002", "opp-00003"]) await saveTracked("a1", owner, { opportunityId: id, status: "saved", notes: "", draft: "" });
-    await expect(saveTracked("a1", owner, { opportunityId: "opp-00004", status: "saved", notes: "", draft: "" })).rejects.toThrow(/three opportunities/);
+    await expect(saveTracked("a1", owner, { opportunityId: "opp-00004", status: "saved", notes: "", draft: "" })).rejects.toMatchObject({ code: "upgrade_required", detail: expect.stringMatching(/three opportunities/) });
     await saveTracked("a1", owner, { opportunityId: "opp-00005", status: "dismissed", notes: "", draft: "" });
     await saveTracked("a1", owner, { opportunityId: "opp-00001", status: "dismissed", notes: "", draft: "" });
     expect(await countActiveTracked(owner)).toBe(2);

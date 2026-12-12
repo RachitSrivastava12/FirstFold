@@ -58,7 +58,7 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved
     }
     const body = await response?.json().catch(() => null);
     setMessage(body?.error?.message ?? "Couldn’t save this opportunity.");
-    setState(response?.status === 429 || /three opportunities/i.test(body?.error?.message ?? "") ? "limit" : "error");
+    setState(body?.error?.code === "upgrade_required" ? "limit" : "error");
   }
 
   const route = item.account?.contactRoute ?? null;

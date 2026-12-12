@@ -545,6 +545,9 @@ const CHANNEL_SUBJECT: Record<ChannelType, Opportunity["subject"]["kind"]> = {
 function qualifyChannel({ source, raw, context, evidence, age }: Common): Outcome {
   const { brief, strategy } = context;
   if (raw.channelType === "none") return reject(source, "insufficient_evidence", "Not a channel with an audience.");
+  // The model's own judgement that the channel reaches someone else is final; older assessments lack it.
+  const audienceMatch = raw.audienceMatch ?? "yes";
+  if (audienceMatch === "no") return reject(source, "workflow_without_fit", clip(raw.audienceFit ? `Reaches a different audience: ${raw.audienceFit}` : "The channel reaches a different audience from the product's buyers.", 280));
   const type: ChannelType = source.provider === "github" ? "open_source_integration" : raw.channelType;
 
   // The audience must overlap with the product's buyers, in the page's own words.
@@ -585,7 +588,7 @@ function qualifyChannel({ source, raw, context, evidence, age }: Common): Outcom
   }
   if (!action) return reject(source, "no_realistic_action", "A relevant channel, but the page shows no way to get in.");
 
-  const ready = (submission === "verified" || (type === "open_source_integration" && action !== null && source.meta.repo?.checked === true) || (type === "community" && promotionAllowed === "yes")) && overlap >= 3 && promotionAllowed !== "restricted";
+  const ready = (submission === "verified" || (type === "open_source_integration" && action !== null && source.meta.repo?.checked === true) || (type === "community" && promotionAllowed === "yes")) && overlap >= 3 && promotionAllowed !== "restricted" && audienceMatch === "yes";
   const label: OpportunityLabel = ready ? "ready_to_pursue" : "worth_checking";
   // Never pass on audience sizes the page doesn't state verbatim; model text with numbers is dropped.
   const audienceFit = raw.audienceFit.trim() && !/\d/.test(raw.audienceFit) ? clip(guardClaims(raw.audienceFit).text, 300) : "Audience described on the page; size not verified.";

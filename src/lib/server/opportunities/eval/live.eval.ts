@@ -52,26 +52,45 @@ const COMMERCIAL_CRITERIA = [
   "Demand: each stated problem is still unresolved and the product actually addresses it.",
 ];
 
-/** Approved for SendURL (Checkpoint B review, 2026-12-12). Resend: proposed, NOT approved. */
+/**
+ * Final validation (approved 2026-12-12): three product types, combined ceiling $3.
+ * Research limits per run, as proposed: 8 web searches (Exa replaces some, within the
+ * same total), 8 HN, 5 GitHub, 22 research reads (competitor homepages and pricing
+ * included), 14 research model calls, $1 hard stop. Website analysis reads (8) and its
+ * model calls (2) are metered separately.
+ */
+const FINAL_CAPS = { firecrawlSearches: 8, hnRequests: 8, githubRequests: 5, researchReads: 22, analysisReads: 8, modelRequests: 16, firecrawlCredits: 60, exaRequests: 3, budgetUsd: 1 };
+const FINAL_RESEARCH = { webSearches: 8, hnSearches: 8, githubSearches: 5, scrapes: 22, sourcesAssessed: 36, exaSearches: 3, repoChecks: 2, competitorChecks: 5, pricingReads: 4 };
+const MARKET_CRITERIA = [
+  "Competitors are real alternatives a buyer would compare; capabilities and pricing are quoted verbatim from their own pages, or shown as not published.",
+  "Pain points cite real public evidence; 'repeated' only with independent voices.",
+  "Gaps are marked evidence or hypothesis honestly; experiments cite this research.",
+];
+
 const BENCHMARKS: Record<string, Benchmark> = {
   sendurl: {
     url: "https://sendurl.to",
-    why: "Marketing and developer SaaS (links and campaign tooling). The first benchmark found only builders on GitHub; this checks the customers and distribution tracks replace that.",
-    // Exa is not approved for live use: 0, and every Exa request is refused by the meter.
-    // Exa approved 2026-12-12: 3 searches, each replacing a customer web search (web searches stay 10 in total).
-    // GitHub stays at 2 requests in total: repository look-ups come out of the same pool.
-    caps: { firecrawlSearches: 10, hnRequests: 3, githubRequests: 2, researchReads: 20, analysisReads: 8, modelRequests: 13, firecrawlCredits: 50, exaRequests: 3, budgetUsd: 1 },
-    research: { webSearches: 10, hnSearches: 3, githubSearches: 2, scrapes: 20, sourcesAssessed: 32, exaSearches: 3, repoChecks: 1 },
+    why: "B2B marketing and developer SaaS (links and campaign tooling). Earlier runs found builders and blog posts; this checks the customers and distribution tracks.",
+    caps: FINAL_CAPS,
+    research: FINAL_RESEARCH,
     engineeringCriteria: [...ENGINEERING_CRITERIA, "Strategy classifies it as business SaaS (developer audience allowed); no GitHub demand queries are planned."],
-    commercialCriteria: COMMERCIAL_CRITERIA,
+    commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
+  },
+  trenchers: {
+    url: "https://trenchers.ai",
+    why: "Prosumer trading product: individual traders pay. Checks that no B2B company discovery is forced on it and that demand and communities come from public discussions.",
+    caps: FINAL_CAPS,
+    research: FINAL_RESEARCH,
+    engineeringCriteria: [...ENGINEERING_CRITERIA, "Strategy identifies individual traders as the payer (prosumer or consumer); the customers track has no company segments."],
+    commercialCriteria: [...COMMERCIAL_CRITERIA, "Competitors include real trading terminals/bots a trader would compare (not hardcoded).", ...MARKET_CRITERIA],
   },
   resend: {
     url: "https://resend.com",
     why: "Developer infrastructure (transactional email API). Checks that the strategy switches to developer sources: HN and GitHub for demand, integrations for distribution.",
-    caps: { firecrawlSearches: 8, hnRequests: 6, githubRequests: 6, researchReads: 18, analysisReads: 8, modelRequests: 13, firecrawlCredits: 45, exaRequests: 0, budgetUsd: 1 },
-    research: { webSearches: 8, hnSearches: 6, githubSearches: 6, scrapes: 18, sourcesAssessed: 32, exaSearches: 0 },
+    caps: FINAL_CAPS,
+    research: FINAL_RESEARCH,
     engineeringCriteria: [...ENGINEERING_CRITERIA, "Strategy classifies it as developer infrastructure; HN and GitHub are used for demand.", "Self-hosting requirements are rejected for a managed service."],
-    commercialCriteria: COMMERCIAL_CRITERIA,
+    commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
   },
 };
 
@@ -253,7 +272,32 @@ function liveReport(
       );
     });
   }
+  const market = result.market;
+  lines.push("## Competitor profiles");
+  for (const item of result.competitors) {
+    const profile = item.profile;
+    if (!profile) { lines.push(`- ${item.name}: no profile`); continue; }
+    lines.push(
+      `### ${item.name} (${item.kind}) ${item.url ?? ""}`,
+      `- Pages read: ${profile.pagesRead.join(", ") || "none"}`,
+      `- Audience: ${profile.audience ? `"${profile.audience.text}" (${profile.audience.url})` : "not stated"}`,
+      ...profile.capabilities.map((cap) => `- Capability ${cap.name}: "${cap.quote.text}" (${cap.quote.url})`),
+      `- Pricing: ${profile.pricing.model}; ${profile.pricing.summary ?? "no summary"}${profile.pricing.quote ? `; quote "${profile.pricing.quote.text}" (${profile.pricing.quote.url})` : ""}`,
+      `- Shared capabilities: ${profile.sharedCapabilities.join("; ") || "none"}`,
+      "- **Manual judgement:** ",
+    );
+  }
+  lines.push("", "## Market synthesis");
+  if (!market) lines.push("- none produced");
+  else {
+    lines.push("### Pain points");
+    for (const item of market.painPoints) lines.push(`- [${item.frequency}, ${item.independentSources} sources, ${item.addressed}] ${item.problem}: ${item.note}`, ...item.evidence.map((ev) => `  - "${ev.excerpt}" (${ev.url})`));
+    lines.push("### Gaps", ...market.gaps.map((gap) => `- [${gap.basis}] ${gap.observation} (supports: ${gap.supports.join("; ")})`));
+    lines.push("### Experiments", ...market.experiments.map((exp) => `- ${exp.title}: ${exp.what} Why: ${exp.why} Who: ${exp.who} How: ${exp.how} Metric: ${exp.metric} (supports: ${exp.supports.join("; ")})`));
+    lines.push("### Limitations", ...market.limitations.map((text) => `- ${text}`));
+  }
   lines.push(
+    "",
     "## Rejections",
     ...Object.entries(m.rejectionReasons).map(([reason, count]) => `- ${REJECTION_LABELS[reason as keyof typeof REJECTION_LABELS]}: ${count}`),
     "",

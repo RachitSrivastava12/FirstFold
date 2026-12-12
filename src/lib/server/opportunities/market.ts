@@ -272,14 +272,20 @@ export function verifySynthesis(raw: RawSynthesis, input: SynthesisInput, refs: 
 
   // Internal IDs never reach the founder: capability IDs become their text, other IDs their names.
   const capabilityText = new Map(input.brief.capabilities.map((item) => [item.id, item.text]));
+  const LIST = String.raw`[EOK]\d+(?:\s*(?:,|and)\s*[EOK]\d+)*`;
+  const names = (ids: string[]) => ids.map((id) => (id.startsWith("K") ? capabilityText.get(id) : label(id))).filter((name): name is string => Boolean(name));
   const readable = (text: string) => text
-    .replace(/\(?\b(K\d+)\b\)?/g, (match, id: string) => (capabilityText.has(id) ? `“${capabilityText.get(id)}”` : match))
     .replace(/\bP(\d+)\b/g, (match, index: string) => input.competitors[Number(index) - 1]?.name ?? match)
-    .replace(/\s*\(?\b[EO]\d+(?:\s*,\s*[EO]\d+)*\b\)?/g, (match) => {
-      const ids = match.match(/[EO]\d+/g) ?? [];
-      const names = ids.map(label).filter((name): name is string => Boolean(name));
-      return names.length ? ` (${names.join(", ")})` : "";
+    // "(E1, E2)" → "(Thread A, Thread B)"; an unknown-only list disappears with its brackets.
+    .replace(new RegExp(String.raw`\s*\(\s*${LIST}\s*\)`, "g"), (match) => {
+      const found = names(match.match(/[EOK]\d+/g) ?? []);
+      return found.length ? ` (${found.join(", ")})` : "";
     })
+    // Bare IDs in prose: "like O1, O2" → "like Gitmore, ReportsMate".
+    .replace(new RegExp(String.raw`\b${LIST}\b`, "g"), (match) => names(match.match(/[EOK]\d+/g) ?? []).join(", "))
+    // A capability named twice ("delivery logs (delivery logs)") keeps one.
+    .replace(/([^()]{3,}?) \(\1\)/g, "$1")
+    .replace(/\s+([,.;:])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 

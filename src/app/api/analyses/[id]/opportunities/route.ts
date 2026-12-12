@@ -48,7 +48,7 @@ export async function POST(request: Request, route: RouteContext<"/api/analyses/
       if (!existing || existing.status === "failed") {
         if (existing?.status === "failed") await refundFailedResearch(id, owner);
         const access = await claimResearchAccess(id, owner);
-        if (access === "exhausted") throw new AppError("budget_exceeded", "Your research credits are used. Founder Pass adds five more runs.");
+        if (access === "exhausted") throw new AppError("upgrade_required", "You've used your research runs. Founder Pass adds five more, one per new analysis.");
         claimed = access === "free" || access === "credit";
         await startOpportunityResearch({ store }, id, owner);
       }
