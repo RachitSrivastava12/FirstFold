@@ -1,0 +1,103 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Menu, X } from "lucide-react";
+import { Logo } from "@/components/brand/logo";
+import { StartLink } from "@/components/ui/start-link";
+import { buttonStyles } from "@/components/ui/button-styles";
+import { cn } from "@/lib/utils";
+
+const links = [
+  { href: "#how-it-works", label: "How it works" },
+  { href: "#pricing", label: "Pricing" },
+  { href: "#demo", label: "Explore demo" },
+] as const;
+
+export function Navbar() {
+  const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    const desktop = window.matchMedia("(min-width: 48rem)");
+    const onResize = () => desktop.matches && setOpen(false);
+    window.addEventListener("keydown", onKeyDown);
+    desktop.addEventListener("change", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      desktop.removeEventListener("change", onResize);
+    };
+  }, [open]);
+
+  const close = () => setOpen(false);
+
+  return (
+    <header
+      className={cn(
+        "sticky top-0 z-40 border-b bg-cream/95 transition-[border-color] duration-300",
+        scrolled || open ? "border-sand-deep/70" : "border-transparent",
+      )}
+    >
+      <nav aria-label="Main" className="page-container flex h-16 items-center justify-between gap-6">
+        <a href="#top" className="group -m-1 flex rounded-lg p-1" aria-label="FirstFold, back to top">
+          <Logo />
+        </a>
+
+        <ul className="hidden items-center gap-1 md:flex">
+          {links.map((link) => (
+            <li key={link.href}>
+              <a
+                href={link.href}
+                className="rounded-full px-3.5 py-2 text-[0.9375rem] text-muted transition-colors hover:text-ink"
+              >
+                {link.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+
+        <div className="flex items-center gap-2">
+          <StartLink className={cn(buttonStyles.primary, "min-h-10 px-4 text-sm")}>
+            Get started
+          </StartLink>
+          <button
+            type="button"
+            className="-mr-2 inline-flex size-11 items-center justify-center rounded-full text-ink transition-colors hover:bg-sand md:hidden"
+            aria-expanded={open}
+            aria-controls="mobile-menu"
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="sr-only">{open ? "Close menu" : "Open menu"}</span>
+            {open ? <X aria-hidden="true" className="size-5" /> : <Menu aria-hidden="true" className="size-5" />}
+          </button>
+        </div>
+      </nav>
+
+      <div id="mobile-menu" hidden={!open} className="border-t border-sand-deep/70 md:hidden">
+        <ul className="page-container flex flex-col py-3">
+          {links.map((link) => (
+            <li key={link.href}>
+              <a
+                href={link.href}
+                onClick={close}
+                className="flex min-h-12 items-center font-display text-xl font-semibold tracking-tight"
+              >
+                {link.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </header>
+  );
+}

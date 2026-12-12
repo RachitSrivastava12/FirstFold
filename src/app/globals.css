@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+/*
+ * FirstFold design tokens.
+ * `muted` is darkened slightly from the brief's #78786F so body copy passes
+ * WCAG AA (≈5:1) on the cream background. `faint` keeps the lighter tone for
+ * large display text and decoration only.
+ */
+@theme {
+  --color-cream: #faf9f5;
+  --color-ink: #171714;
+  --color-sun: #ffc83d;
+  --color-sun-soft: #ffe8a8;
+  --color-sand: #edeae3;
+  --color-sand-deep: #dcd8ce;
+  --color-muted: #66655d;
+  --color-faint: #8f8c83;
+  --color-white: #ffffff;
+  --color-danger: #b8431f;
+
+  /* Illustration-only accents, used sparingly for hand-drawn details. */
+  --color-scribble: #2f5be3;
+  --color-coral: #ee6a43;
+  --color-leaf: #3f9a5c;
+  --color-leaf-soft: #dcefd8;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-geist-sans), ui-sans-serif, sans-serif;
+  --font-hand: var(--font-caveat), ui-serif, cursive;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --shadow-tile: 0 1px 0 rgb(23 23 20 / 0.06), 0 6px 16px -6px rgb(23 23 20 / 0.18);
+  --shadow-lift: 0 1px 0 rgb(23 23 20 / 0.05), 0 24px 48px -24px rgb(23 23 20 / 0.28);
+
+  --animate-rise: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-swipe: swipe 650ms cubic-bezier(0.65, 0, 0.35, 1) both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes swipe {
+    from {
+      transform: scaleX(0) rotate(-1.5deg);
+    }
+    to {
+      transform: scaleX(1) rotate(-1.5deg);
+    }
+  }
+}
+
+@utility page-container {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 72rem;
+  padding-inline: 1.25rem;
+
+  @media (width >= 40rem) {
+    padding-inline: 2rem;
+  }
+}
+
+@layer base {
+  html {
+    background: var(--color-cream);
+    color: var(--color-ink);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  body {
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--color-sun);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+
+  [id] {
+    scroll-margin-top: 5.5rem;
+  }
+}
+
+/* Yellow highlighter behind a word. The marker stroke is a pseudo-element so
+   it can sweep in without shifting the text. */
+@layer components {
+  .highlight {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.14em;
+    white-space: nowrap;
+    padding-inline: 0.16em 0.2em;
+    color: var(--color-ink);
+  }
+
+  .highlight::before {
+    content: "";
+    position: absolute;
+    inset: 0.1em -0.02em 0.02em;
+    z-index: -1;
+    background: var(--color-sun);
+    border-radius: 0.42em 0.3em 0.48em 0.26em / 0.5em 0.36em 0.44em 0.3em;
+    transform: rotate(-1.5deg);
+    transform-origin: left center;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .highlight::before {
+      animation: var(--animate-swipe);
+      animation-delay: var(--highlight-delay, 350ms);
+    }
+
+    .reveal {
+      animation: var(--animate-rise);
+      animation-delay: var(--reveal-delay, 0ms);
+    }
+  }
+}
