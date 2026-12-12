@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { ArrowDown } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { HeroIllustrations } from "@/components/landing/hero-illustrations";
 import { Highlight } from "@/components/ui/highlight";
 import { CurvedArrow } from "@/components/ui/scribbles";
@@ -70,8 +70,7 @@ export function Hero() {
           className="reveal mt-7 max-w-xl text-lg leading-relaxed text-muted text-pretty sm:text-xl"
           style={delay(320)}
         >
-          Understand your market, discover who needs your product, and turn your website into a
-          stronger first impression.
+          Turn your website into a clear customer plan: see who might need your product, why, and what to do next.
         </p>
 
         <div id={START_ANCHOR} className="reveal relative mt-10 w-full max-w-[34rem]" style={delay(420)}>
@@ -92,13 +91,13 @@ export function Hero() {
           <p>Free to explore. No credit card required.</p>
           <span aria-hidden="true" className="hidden size-1 rounded-full bg-sand-deep sm:block" />
           <a
-            href="#demo"
+            href="/example"
             className="group inline-flex min-h-10 items-center gap-1.5 font-semibold text-ink underline decoration-sun decoration-2 underline-offset-4 transition-colors hover:decoration-ink"
           >
-            Explore an example report
-            <ArrowDown
+            Open the verified example
+            <ArrowRight
               aria-hidden="true"
-              className="size-3.5 transition-transform duration-200 group-hover:translate-y-0.5"
+              className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
             />
           </a>
         </div>

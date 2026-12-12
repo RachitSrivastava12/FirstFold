@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "eval:research": "vitest run --config vitest.eval.config.mts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

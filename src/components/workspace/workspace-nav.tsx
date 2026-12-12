@@ -8,6 +8,10 @@ import { cn } from "@/lib/utils";
 
 /** One icon per question: the page, the product's identity, people, direction, growth. */
 export const SECTION_ICONS: Record<SectionSlug, LucideIcon> = {
+  overview: Fingerprint,
+  opportunities: UsersRound,
+  intelligence: Compass,
+  tracker: Sprout,
   website: AppWindow,
   product: Fingerprint,
   customers: UsersRound,

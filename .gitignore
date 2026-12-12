@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# research evaluation reports (may contain third-party public text)
+/.eval-output/

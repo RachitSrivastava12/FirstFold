@@ -10,7 +10,7 @@ import type { AnalysisSnapshot } from "@/lib/analysis/types";
 export type SectionStatus = "available" | "upcoming";
 
 export type WorkspaceSection = {
-  slug: "website" | "product" | "customers" | "market" | "growth";
+  slug: "overview" | "opportunities" | "intelligence" | "website" | "tracker" | "product" | "customers" | "market" | "growth";
   label: string;
   /** Used where space is tight (mobile tab bar). */
   shortLabel: string;
@@ -19,13 +19,20 @@ export type WorkspaceSection = {
 };
 
 export const WORKSPACE_SECTIONS: readonly WorkspaceSection[] = [
+  { slug: "overview", label: "Overview", shortLabel: "Overview", question: "Your next step, at a glance.", status: "available" },
+  { slug: "opportunities", label: "Opportunities", shortLabel: "Find", question: "Who could need your product, and where can you reach them?", status: "available" },
+  { slug: "intelligence", label: "Market Intelligence", shortLabel: "Market", question: "What the evidence says about your market.", status: "available" },
   {
     slug: "website",
-    label: "Website Analysis",
+    label: "Website Review",
     shortLabel: "Website",
     question: "Is your website communicating the right message?",
     status: "available",
   },
+  { slug: "tracker", label: "Tracker", shortLabel: "Saved", question: "Keep the promising opportunities moving.", status: "available" },
+];
+
+export const LEGACY_SECTIONS: readonly WorkspaceSection[] = [
   {
     slug: "product",
     label: "Product Intelligence",
@@ -59,10 +66,10 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSection[] = [
 export type SectionSlug = WorkspaceSection["slug"];
 
 /** Where a finished analysis lands. */
-export const DEFAULT_SECTION: SectionSlug = "website";
+export const DEFAULT_SECTION: SectionSlug = "overview";
 
 export function getSection(slug: SectionSlug): WorkspaceSection {
-  const section = WORKSPACE_SECTIONS.find((item) => item.slug === slug);
+  const section = [...WORKSPACE_SECTIONS, ...LEGACY_SECTIONS].find((item) => item.slug === slug);
   if (!section) throw new Error(`Unknown workspace section: ${slug}`);
   return section;
 }
@@ -79,7 +86,7 @@ export function progressHref(analysisId: string): string {
 /** Which section a pathname points at, if any. */
 export function sectionFromPathname(pathname: string | null): SectionSlug | null {
   const last = pathname?.split("/").filter(Boolean).at(-1);
-  return WORKSPACE_SECTIONS.find((section) => section.slug === last)?.slug ?? null;
+  return [...WORKSPACE_SECTIONS, ...LEGACY_SECTIONS].find((section) => section.slug === last)?.slug ?? null;
 }
 
 /**

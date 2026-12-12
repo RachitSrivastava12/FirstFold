@@ -18,36 +18,33 @@ type Plan = {
 
 const plans: Plan[] = [
   {
-    name: "Free discovery",
+    name: "Free",
     price: "$0",
     cadence: "no card needed",
-    summary: "See what FirstFold makes of your product before you spend anything.",
+    summary: "Understand your product and test one real opportunity search.",
     features: [
       "Product understanding",
-      "Your primary ideal customer profile",
-      "Three conversion findings",
-      "One product improvement opportunity",
-      "A preview of customer discovery",
-      "A preview of your improved hero section",
+      "Website review and first improvements",
+      "Customer segment hypotheses",
+      "One research run with two-opportunity preview",
+      "Pre-researched example workspace",
     ],
     cta: "Analyse my website",
     featured: false,
   },
   {
-    name: "Complete Growth Report",
+    name: "Founder Pass",
     price: "$19",
     cadence: "one-time",
-    summary: "Everything FirstFold finds, ready to act on.",
+    summary: "Turn evidence into a focused customer workflow.",
     lead: "Everything in Free, plus",
     features: [
-      "Complete customer discovery",
-      "Evidence-backed potential customer matches",
-      "Personalised outreach suggestions",
-      "Competitor intelligence",
-      "Detailed product recommendations",
-      "A prioritised growth roadmap",
-      "Your full interactive website redesign",
-      "Exportable deliverables",
+      "Full potential customer, demand and distribution results",
+      "Five research credits, one per new website",
+      "Evidence and editable outreach drafts",
+      "Verified competitor positioning and market experiments",
+      "Opportunity tracker and notes",
+      "CSV export",
     ],
     cta: "Start with a free analysis",
     featured: true,
@@ -110,8 +107,8 @@ export function Pricing() {
           id="pricing-title"
           eyebrow="Pricing"
           align="center"
-          title="Start free. Pay once if it’s useful."
-          description="Every analysis begins free. If you want the full picture, unlock the complete report for your website. No subscription."
+          title="Start free. Pay once when you need the full picture."
+          description="Founder Pass is $19 once, with five research credits. No unlimited usage or subscription."
         />
 
         <div className="relative mx-auto mt-14 grid max-w-4xl gap-5 md:grid-cols-2">

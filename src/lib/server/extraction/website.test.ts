@@ -19,6 +19,7 @@ function page(overrides: Partial<ScrapedPage> = {}): ScrapedPage {
     description: "Send invoices in seconds.",
     language: "en",
     ogSiteName: "Acme",
+    publishedTime: null,
     markdown: `# Invoicing for freelancers\n\n${words(120)}`,
     links: ["https://acme.io/pricing", "https://acme.io/features", "https://acme.io/about", "https://acme.io/blog/post"],
     screenshotUrl: "https://cdn.firecrawl.dev/shot.png",

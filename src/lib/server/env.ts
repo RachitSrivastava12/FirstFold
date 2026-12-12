@@ -138,3 +138,59 @@ export function getResearchLimits() {
     cacheTtlSeconds: readInt("RESEARCH_CACHE_TTL_SECONDS", 7 * 86_400, 0, 30 * 86_400),
   };
 }
+
+/** Optional. Raises GitHub search from 10 to 30 requests per minute. Never required. */
+export function getGithubToken(): string | undefined {
+  return read("GITHUB_TOKEN");
+}
+
+/** Optional. Server-only: never sent to the browser or logged. Exa is used only when this and OPP_MAX_EXA_SEARCHES are set. */
+export function getExaApiKey(): string | undefined {
+  return read("EXA_API_KEY");
+}
+
+/**
+ * Hard ceilings for one opportunity research run. Defaults keep a run near
+ * 30 Firecrawl credits and 8 model calls; Hacker News and GitHub are free.
+ */
+export function getOpportunityLimits() {
+  return {
+    webSearches: readInt("OPP_MAX_WEB_SEARCHES", 8, 0, 20),
+    webResultsPerQuery: readInt("OPP_WEB_RESULTS_PER_QUERY", 8, 3, 10),
+    hnSearches: readInt("OPP_MAX_HN_SEARCHES", 8, 0, 20),
+    githubSearches: readInt("OPP_MAX_GITHUB_SEARCHES", 5, 0, 10),
+    /**
+     * Exa searches per run. Default 0: Exa is off until explicitly given a
+     * budget. They replace (never add to) web searches on the customers
+     * track, so turning Exa on doesn't increase the number of searches.
+     */
+    exaSearches: readInt("OPP_MAX_EXA_SEARCHES", 0, 0, 10),
+    /** GitHub repository look-ups to confirm an integration request comes from a real project. Free; count as GitHub requests. */
+    repoChecks: readInt("OPP_MAX_REPO_CHECKS", 3, 0, 10),
+    /** How long Exa results are reused. Kept short: see the Exa terms note in providers.ts. */
+    exaCacheSeconds: readInt("OPP_EXA_CACHE_SECONDS", 86_400, 0, 7 * 86_400),
+    structuredResultsPerQuery: readInt("OPP_STRUCTURED_RESULTS_PER_QUERY", 8, 3, 20),
+    /** Pages read with Firecrawl: competitor homepages plus web sources. */
+    scrapes: readInt("OPP_MAX_SCRAPES", 16, 0, 40),
+    competitorChecks: readInt("OPP_MAX_COMPETITOR_CHECKS", 3, 0, 8),
+    /** Candidates shown to the low-cost triage call(s), as one line each. */
+    triageCandidates: readInt("OPP_MAX_TRIAGE_CANDIDATES", 80, 0, 160),
+    /** Sources sent to the model for full assessment. */
+    sourcesAssessed: readInt("OPP_MAX_SOURCES_ASSESSED", 40, 1, 80),
+    llmCalls: readInt("OPP_MAX_LLM_CALLS", 10, 3, 20),
+    /** Ignore discussions older than this for demand and switching signals. */
+    recencyDays: readInt("OPP_RECENCY_DAYS", 540, 30, 3650),
+    /** Most opportunities kept per track. */
+    maxOpportunities: readInt("OPP_MAX_OPPORTUNITIES", 15, 1, 20),
+    /** Stop starting new paid work once the estimate passes this. */
+    hardBudgetUsd: readFloat("OPP_HARD_BUDGET_USD", 1, 0.05, 10),
+  };
+}
+
+function readFloat(name: string, fallback: number, min: number, max: number): number {
+  const raw = read(name);
+  if (raw === undefined) return fallback;
+  const value = Number.parseFloat(raw);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(value, min), max);
+}

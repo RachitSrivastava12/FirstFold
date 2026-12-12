@@ -14,16 +14,13 @@ const ID = "6f1c2a8e-3b7d-4c5e-9a1f-2b3c4d5e6f70";
 
 describe("workspace sections", () => {
   it("has the five destinations, in journey order, with unique routes", () => {
-    expect(WORKSPACE_SECTIONS.map((section) => section.slug)).toEqual(["website", "product", "customers", "market", "growth"]);
-    expect(WORKSPACE_SECTIONS.filter((section) => section.status === "upcoming").map((section) => section.slug)).toEqual([
-      "market",
-      "growth",
-    ]);
+    expect(WORKSPACE_SECTIONS.map((section) => section.slug)).toEqual(["overview", "opportunities", "intelligence", "website", "tracker"]);
+    expect(WORKSPACE_SECTIONS.filter((section) => section.status === "upcoming")).toEqual([]);
   });
 
-  it("sends a finished analysis to Website Analysis by default", () => {
-    expect(DEFAULT_SECTION).toBe("website");
-    expect(workspaceHref(ID)).toBe(`/analyse/${ID}/website`);
+  it("sends a finished analysis to Overview by default", () => {
+    expect(DEFAULT_SECTION).toBe("overview");
+    expect(workspaceHref(ID)).toBe(`/analyse/${ID}/overview`);
     expect(workspaceHref(ID, "customers")).toBe(`/analyse/${ID}/customers`);
     expect(progressHref(ID)).toBe(`/analyse/${ID}`);
   });

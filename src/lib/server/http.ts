@@ -3,6 +3,7 @@ import { ERROR_CATALOG } from "@/lib/analysis/errors";
 import type { ApiErrorBody } from "@/lib/analysis/types";
 import { AppError, toAppError } from "@/lib/server/app-error";
 import { generateSessionToken, hashSessionToken, ownerHashFrom, SESSION_COOKIE, sessionCookieOptions } from "@/lib/server/session";
+import { accountOwnerHash } from "@/lib/server/account";
 
 /** Shared plumbing for the analysis route handlers. */
 
@@ -54,12 +55,16 @@ export function clientIp(request: Request): string {
 
 /** The caller's owner hash, or null when they have no valid session cookie. */
 export async function currentOwnerHash(): Promise<string | null> {
+  const account = await accountOwnerHash();
+  if (account) return account;
   const store = await cookies();
   return ownerHashFrom(store.get(SESSION_COOKIE)?.value);
 }
 
 /** Returns the caller's owner hash, issuing a new session cookie if needed. */
 export async function ensureOwnerHash(): Promise<string> {
+  const account = await accountOwnerHash();
+  if (account) return account;
   const store = await cookies();
   const existing = ownerHashFrom(store.get(SESSION_COOKIE)?.value);
   if (existing) return existing;

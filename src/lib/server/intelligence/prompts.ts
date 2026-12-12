@@ -12,7 +12,7 @@ import type { ProductProfile } from "@/lib/intelligence/schema";
 
 /** Neutralises anything in page text that could imitate our prompt structure. */
 export function fenceUntrusted(text: string): string {
-  return text.replace(/<\s*\/?\s*(source|sources|system|instructions?|product_profile|product_summary)\b/gi, (match) =>
+  return text.replace(/<\s*\/?\s*(source|sources|system|instructions?|product_profile|product_summary|product|author_text|context_by_others|known_competitors|candidates?|strategy|page)\b/gi, (match) =>
     match.replace("<", "‹"),
   );
 }

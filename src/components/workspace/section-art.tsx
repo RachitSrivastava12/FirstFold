@@ -12,6 +12,10 @@ import { cn } from "@/lib/utils";
 
 /** The same five hand-drawn tiles the landing page introduces, one per section. */
 const ART: Record<SectionSlug, { drawing: ReactNode; tone: string; tilt: string }> = {
+  overview: { drawing: <IntelligenceDrawing />, tone: "bg-sun-soft text-ink", tilt: "-rotate-3" },
+  opportunities: { drawing: <CustomersDrawing />, tone: "bg-sun-soft text-ink", tilt: "rotate-6" },
+  intelligence: { drawing: <MarketDrawing />, tone: "bg-sand text-ink", tilt: "-rotate-3" },
+  tracker: { drawing: <GrowthDrawing />, tone: "bg-white text-ink", tilt: "rotate-6" },
   website: { drawing: <WebsiteDrawing />, tone: "bg-white text-ink", tilt: "-rotate-3" },
   product: { drawing: <IntelligenceDrawing />, tone: "bg-ink text-cream", tilt: "rotate-6" },
   customers: { drawing: <CustomersDrawing />, tone: "bg-sun-soft text-ink", tilt: "-rotate-6" },

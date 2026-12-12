@@ -2,6 +2,7 @@ import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import type { AnalysisRecord } from "@/lib/analysis/types";
 import type { Coverage } from "@/lib/intelligence/coverage";
+import type { FounderContext } from "@/lib/intelligence/opportunities";
 import type { ResearchStatus, ResearchStep } from "@/lib/intelligence/prospects";
 import type { CustomerInsights, LlmUsage, ProductProfile, WebsiteAssessment } from "@/lib/intelligence/schema";
 import type { ExtractedSource } from "@/lib/server/extraction/website";
@@ -30,7 +31,7 @@ export type SavedProfile = {
 
 export type RateLimitResult = { allowed: boolean; retryAfterSeconds: number };
 
-export type ResearchKind = "prospects" | "market";
+export type ResearchKind = "prospects" | "market" | "opportunities";
 
 /** One research run as stored. `state` and `result` are validated by the research module on read. */
 export type ResearchRun = {
@@ -45,6 +46,11 @@ export type ResearchRun = {
   error: StageError | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * New every time the run starts or restarts. Keys the run's spend ledger.
+   * Null only when the spend-ledger migration hasn't been applied.
+   */
+  runId: string | null;
 };
 
 export type ResearchUpdate = {
@@ -98,6 +104,12 @@ export interface AnalysisStore {
   saveCustomers(id: string, data: { customers: CustomerInsights; usage: LlmUsage }): Promise<void>;
   getIntelligence(id: string): Promise<StoredIntelligence>;
 
+  /* Founder context. Callers must have read the analysis with getForOwner first. */
+
+  /** Null when the founder hasn't added any (or the column isn't migrated yet). */
+  getFounderContext(analysisId: string): Promise<FounderContext | null>;
+  saveFounderContext(analysisId: string, context: FounderContext): Promise<void>;
+
   /* Research. Callers must have read the analysis with getForOwner first. */
 
   getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null>;
@@ -114,4 +126,14 @@ export interface AnalysisStore {
 
   /** Fixed-window counter shared across serverless instances. */
   consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult>;
+
+  /**
+   * Atomically reserves one unit of a run's paid spend of `kind`, if fewer
+   * than `cap` are already reserved. Persistent and keyed by run, with no time
+   * window: it survives midnight, crashes, expired leases, concurrent
+   * workers, retried steps and the browser going away.
+   */
+  reserveRunSpend(runId: string, kind: string, cap: number): Promise<boolean>;
+  /** Atomically reserves a conservative cost estimate before a paid call. */
+  reserveRunBudget(runId: string, microUsd: number, capMicroUsd: number): Promise<boolean>;
 }

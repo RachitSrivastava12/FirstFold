@@ -36,12 +36,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("handing over to the workspace", () => {
-  it("opens Website Analysis when the last stage completes, exactly once", async () => {
+  it("opens Overview when the last stage completes, exactly once", async () => {
     const snapshot = running();
     advance.mockResolvedValueOnce({ outcome: "ran", analysis: fixtureSnapshot() });
     render(<AnalysisExperience initial={snapshot} />);
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/analyse/${snapshot.id}/website`));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/analyse/${snapshot.id}/overview`));
     expect(replace).toHaveBeenCalledTimes(1);
     expect(advance).toHaveBeenCalledTimes(1);
   });
@@ -49,7 +49,7 @@ describe("handing over to the workspace", () => {
   it("doesn't run anything for an analysis that's already complete", async () => {
     const snapshot = fixtureSnapshot();
     render(<AnalysisExperience initial={snapshot} />);
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/analyse/${snapshot.id}/website`));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/analyse/${snapshot.id}/overview`));
     expect(advance).not.toHaveBeenCalled();
   });
 
@@ -65,7 +65,7 @@ describe("handing over to the workspace", () => {
       ),
     };
     const { getByRole } = render(<AnalysisExperience initial={snapshot} />);
-    expect(getByRole("link", { name: /See what we found/ }).getAttribute("href")).toBe(`/analyse/${snapshot.id}/website`);
+    expect(getByRole("link", { name: /See what we found/ }).getAttribute("href")).toBe(`/analyse/${snapshot.id}/overview`);
     expect(advance).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
   });

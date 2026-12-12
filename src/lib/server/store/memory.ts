@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FounderContext } from "@/lib/intelligence/opportunities";
 import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import { canClaim, canRetry, deriveAnalysisState, initialStageRecords } from "@/lib/analysis/state";
@@ -31,12 +32,16 @@ type Entry = {
   coverage: Coverage | null;
   intelligence: StoredIntelligence;
   research: Map<ResearchKind, ResearchRun & { leaseToken: string | null }>;
+  founder: FounderContext | null;
 };
 
 export class MemoryAnalysisStore implements AnalysisStore {
   readonly kind = "memory" as const;
   private readonly analyses = new Map<string, Entry>();
   private readonly counters = new Map<string, number>();
+  private readonly spend = new Map<string, number>();
+  /** Run ids that can still reserve spend (mirrors the ledger's foreign key). */
+  private readonly liveRunIds = new Set<string>();
   private readonly cache = new Map<string, { value: unknown; expiresAt: number }>();
 
   constructor(private readonly now: () => Date = () => new Date()) {}
@@ -75,6 +80,7 @@ export class MemoryAnalysisStore implements AnalysisStore {
       coverage: null,
       intelligence: { profile: null, website: null, customers: null },
       research: new Map(),
+      founder: null,
     });
     return { id, reused: false };
   }
@@ -152,6 +158,14 @@ export class MemoryAnalysisStore implements AnalysisStore {
     return structuredClone(this.entry(id).coverage);
   }
 
+  async getFounderContext(analysisId: string) {
+    return structuredClone(this.entry(analysisId).founder);
+  }
+
+  async saveFounderContext(analysisId: string, context: FounderContext) {
+    this.entry(analysisId).founder = structuredClone({ ...context, updatedAt: this.now().toISOString() });
+  }
+
   async getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null> {
     const run = this.entry(analysisId).research.get(kind);
     if (!run) return null;
@@ -165,6 +179,10 @@ export class MemoryAnalysisStore implements AnalysisStore {
     const existing = entry.research.get(kind);
     if (existing && existing.status !== "failed") return false;
     const now = this.now().toISOString();
+    // A restart gets a new budget; the failed attempt's id can no longer reserve.
+    if (existing?.runId) this.liveRunIds.delete(existing.runId);
+    const runId = randomUUID();
+    this.liveRunIds.add(runId);
     entry.research.set(kind, {
       analysisId,
       kind,
@@ -178,6 +196,7 @@ export class MemoryAnalysisStore implements AnalysisStore {
       error: null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
+      runId,
     });
     return true;
   }
@@ -256,6 +275,24 @@ export class MemoryAnalysisStore implements AnalysisStore {
 
   async getIntelligence(id: string) {
     return structuredClone(this.entry(id).intelligence);
+  }
+
+  async reserveRunSpend(runId: string, kind: string, cap: number): Promise<boolean> {
+    if (cap <= 0 || !this.liveRunIds.has(runId)) return false;
+    const key = `${runId}:${kind}`;
+    const used = this.spend.get(key) ?? 0;
+    if (used >= cap) return false;
+    this.spend.set(key, used + 1);
+    return true;
+  }
+
+  async reserveRunBudget(runId: string, microUsd: number, capMicroUsd: number): Promise<boolean> {
+    if (!this.liveRunIds.has(runId) || microUsd <= 0) return false;
+    const key = `${runId}:budget_micro_usd`;
+    const used = this.spend.get(key) ?? 0;
+    if (used + microUsd > capMicroUsd) return false;
+    this.spend.set(key, used + microUsd);
+    return true;
   }
 
   async consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult> {

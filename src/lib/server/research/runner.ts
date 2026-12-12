@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ERROR_CATALOG, type StageError } from "@/lib/analysis/errors";
+import { ERROR_CATALOG } from "@/lib/analysis/errors";
 import {
   PROSPECT_SCHEMA_VERSION,
   prospectResearchSchema,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/intelligence/prospects";
 import type { CustomerInsights, ProductProfile } from "@/lib/intelligence/schema";
 import { AppError, toAppError } from "@/lib/server/app-error";
+import { advanceLeasedRun } from "@/lib/server/research/engine";
 import { getResearchLimits } from "@/lib/server/env";
 import { registrableDomain } from "@/lib/server/extraction/discovery";
 import { scrapePage, searchWeb, type SearchResult } from "@/lib/server/extraction/firecrawl";
@@ -186,67 +187,35 @@ export async function startProspectResearch(deps: ResearchDeps, analysisId: stri
 
 /** Runs the next step, if one is due. Safe to call from several tabs: steps are leased. */
 export async function advanceProspectResearch(deps: ResearchDeps, analysisId: string, ownerHash: string): Promise<ResearchView | null> {
-  const { store } = deps;
-  const context = await loadContext(store, analysisId, ownerHash);
-  const before = await store.getResearch(analysisId, KIND);
-  if (!before || before.status === "completed" || before.status === "failed") return before ? toResearchView(before) : null;
-
-  const token = await store.claimResearch(analysisId, KIND, LEASE_SECONDS, MAX_STEP_ATTEMPTS);
-  if (!token) {
-    const now = await store.getResearch(analysisId, KIND);
-    return now ? toResearchView(now) : null;
-  }
-  const run = (await store.getResearch(analysisId, KIND))!;
-  const parsed = stateSchema.safeParse(run.state);
-  const state: State = parsed.success ? parsed.data : {};
+  const context = await loadContext(deps.store, analysisId, ownerHash);
   const log = deps.log ?? ((message, details) => console.error(`[research] ${message}`, details));
-
-  let next: { step: ResearchStep; result?: ProspectResearch };
-  try {
-    next = await runStep(deps, context, run.step, state);
-  } catch (error) {
-    const appError = toAppError(error);
-    log("step failed", { analysisId, step: run.step, attempt: run.stepAttempts, code: appError.code, detail: appError.detail });
-    // Out of credits or misconfigured: stop now. Otherwise the step is retried on the next request.
-    const fatal = !appError.retryable || run.stepAttempts >= MAX_STEP_ATTEMPTS;
-    await store.saveResearch(analysisId, KIND, token, {
-      status: fatal ? "failed" : "queued",
-      step: run.step,
-      state,
-      result: null,
-      resultVersion: null,
-      error: fatal ? researchError(appError) : null,
-      resetAttempts: false,
-    });
-    const after = await store.getResearch(analysisId, KIND);
-    return after ? toResearchView(after) : null;
-  }
-
-  const saved = await store.saveResearch(analysisId, KIND, token, {
-    status: next.step === "done" ? "completed" : "queued",
-    step: next.step,
-    state: next.step === "done" ? { usage: state.usage } : state,
-    result: next.result ?? null,
-    resultVersion: next.result ? PROSPECT_SCHEMA_VERSION : null,
-    error: null,
-    resetAttempts: true,
+  const after = await advanceLeasedRun<State>({
+    store: deps.store,
+    analysisId,
+    kind: KIND,
+    leaseSeconds: LEASE_SECONDS,
+    maxAttempts: MAX_STEP_ATTEMPTS,
+    log,
+    parseState: (raw) => {
+      const parsed = stateSchema.safeParse(raw);
+      return parsed.success ? parsed.data : {};
+    },
+    finalState: (state) => ({ usage: state.usage }),
+    runStep: async (step, state) => {
+      const next = await runStep(deps, context, step, state);
+      if (next.result) {
+        log("research completed", {
+          analysisId,
+          prospects: next.result.prospects.length,
+          completeness: next.result.completeness,
+          usage: next.result.usage,
+          discarded: next.result.stats.discarded,
+        });
+      }
+      return { step: next.step, state, result: next.result, resultVersion: PROSPECT_SCHEMA_VERSION };
+    },
   });
-  if (!saved) log("step result discarded: lease lost", { analysisId, step: run.step });
-  if (next.result) {
-    log("research completed", {
-      analysisId,
-      prospects: next.result.prospects.length,
-      completeness: next.result.completeness,
-      usage: next.result.usage,
-      discarded: next.result.stats.discarded,
-    });
-  }
-  const after = await store.getResearch(analysisId, KIND);
   return after ? toResearchView(after) : null;
-}
-
-function researchError(error: AppError): StageError {
-  return { ...error.toStageError(), retryable: error.code !== "config_missing" };
 }
 
 /* ----------------------------------------------------------------------------

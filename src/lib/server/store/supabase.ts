@@ -11,6 +11,7 @@ import {
 } from "@/lib/intelligence/schema";
 import { coverageSchema, type Coverage } from "@/lib/intelligence/coverage";
 import { heroSchema } from "@/lib/intelligence/hero";
+import { founderContextSchema, type FounderContext } from "@/lib/intelligence/opportunities";
 import { RESEARCH_STEPS, type ResearchStatus, type ResearchStep } from "@/lib/intelligence/prospects";
 import { AppError } from "@/lib/server/app-error";
 import type { SupabaseConfig } from "@/lib/server/env";
@@ -86,6 +87,8 @@ function fail(operation: string, error: { message: string } | null): never {
 
 const WEBSITE_MIGRATION = "20261213000000_website_assessment.sql";
 const RESEARCH_MIGRATION = "20261214000000_research.sql";
+const OPPORTUNITY_MIGRATION = "20261215000000_opportunity_research.sql";
+const SPEND_MIGRATION = "20261216000000_research_spend_ledger.sql";
 
 /**
  * True when a column, table or function from a newer migration isn't there
@@ -335,13 +338,32 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     return parseIntelligence(data);
   }
 
+  async getFounderContext(analysisId: string): Promise<FounderContext | null> {
+    const { data, error } = await this.db.from("analyses").select("founder_context").eq("id", analysisId).maybeSingle<{ founder_context: unknown }>();
+    if (isMissingSchema(error, "founder_context")) return null;
+    if (error) fail("get founder context", error);
+    const parsed = founderContextSchema.safeParse(data?.founder_context);
+    return parsed.success ? parsed.data : null;
+  }
+
+  async saveFounderContext(analysisId: string, context: FounderContext) {
+    const value = { ...founderContextSchema.parse(context), updatedAt: new Date().toISOString() };
+    const { error } = await this.db.from("analyses").update({ founder_context: value }).eq("id", analysisId);
+    if (isMissingSchema(error, "founder_context")) {
+      fail("save founder context", { message: `founder_context column missing; apply supabase/migrations/${OPPORTUNITY_MIGRATION}` });
+    }
+    if (error) fail("save founder context", error);
+  }
+
   async getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null> {
-    const { data, error } = await this.db
-      .from("research_runs")
-      .select("analysis_id, kind, status, step, step_attempts, lease_expires_at, state, result, error, created_at, updated_at")
-      .eq("analysis_id", analysisId)
-      .eq("kind", kind)
-      .maybeSingle<{
+    const columns = "analysis_id, kind, status, step, step_attempts, lease_expires_at, state, result, error, created_at, updated_at";
+    const query = (select: string) =>
+      this.db
+        .from("research_runs")
+        .select(select)
+        .eq("analysis_id", analysisId)
+        .eq("kind", kind)
+        .maybeSingle<{
         analysis_id: string;
         kind: ResearchKind;
         status: ResearchStatus;
@@ -353,7 +375,11 @@ export class SupabaseAnalysisStore implements AnalysisStore {
         error: unknown;
         created_at: string;
         updated_at: string;
+        run_id?: string | null;
       }>();
+    let { data, error } = await query(`${columns}, run_id`);
+    // Before the spend-ledger migration: still readable, but paid research refuses to start (runId null).
+    if (isMissingSchema(error, "run_id")) ({ data, error } = await query(columns));
     if (isMissingSchema(error, "research_runs")) return null;
     if (error) fail("get research", error);
     if (!data) return null;
@@ -369,7 +395,24 @@ export class SupabaseAnalysisStore implements AnalysisStore {
       error: toStageError(data.error),
       createdAt: data.created_at,
       updatedAt: data.updated_at,
+      runId: data.run_id ?? null,
     };
+  }
+
+  async reserveRunSpend(runId: string, kind: string, cap: number): Promise<boolean> {
+    if (cap <= 0) return false;
+    const { data, error } = await this.db.rpc("reserve_research_spend", { p_run_id: runId, p_kind: kind, p_cap: cap });
+    if (isMissingSchema(error, "reserve_research_spend")) {
+      fail("reserve research spend", { message: `spend ledger missing; apply supabase/migrations/${SPEND_MIGRATION}` });
+    }
+    if (error) fail("reserve_research_spend", error);
+    return data === true;
+  }
+
+  async reserveRunBudget(runId: string, microUsd: number, capMicroUsd: number): Promise<boolean> {
+    const { data, error } = await this.db.rpc("reserve_research_budget", { p_run_id: runId, p_cost: microUsd, p_cap: capMicroUsd });
+    if (error) fail("reserve_research_budget (apply the product completion migration)", error);
+    return data === true;
   }
 
   async startResearch(analysisId: string, kind: ResearchKind) {

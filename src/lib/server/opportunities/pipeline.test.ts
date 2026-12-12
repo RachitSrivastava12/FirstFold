@@ -1,0 +1,434 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { AppError } from "@/lib/server/app-error";
+import { reserveDurably } from "@/lib/server/opportunities/budget";
+import { assess, EVAL_WORLDS, page, type EvalWorld } from "@/lib/server/opportunities/eval/fixtures";
+import { EVAL_OWNER, runOfflineEvaluation, scriptedWorld, seedAnalysis } from "@/lib/server/opportunities/eval/harness";
+import { advanceOpportunityResearch, KIND, parseState, runOpportunityResearchToCompletion, startOpportunityResearch, toOpportunityView } from "@/lib/server/opportunities/pipeline";
+
+/* SYNTHETIC fixtures and scripted providers only: no network. */
+
+const [LINKWELL, MAILFORGE] = EVAL_WORLDS;
+
+describe("offline evaluation on labelled fixtures", () => {
+  for (const world of EVAL_WORLDS) {
+    it(`produces the expected outcome for every labelled case (${world.id})`, async () => {
+      const { rows, metrics } = await runOfflineEvaluation(world);
+      const failures = rows.filter((row) => !row.pass).map((row) => `${row.label}: expected ${row.expected}, got ${row.actual}`);
+      expect(failures).toEqual([]);
+      expect(metrics.strategy.filter((check) => !check.pass)).toEqual([]);
+      expect(metrics.attribution.verifiedQuotes).toBe(metrics.attribution.quotes);
+    });
+  }
+
+  it("adapts sources to the product: no GitHub demand for a business product, GitHub demand for developer infrastructure", async () => {
+    const business = await runOfflineEvaluation(LINKWELL);
+    const developer = await runOfflineEvaluation(MAILFORGE);
+    expect(business.result.strategy.archetype).toBe("business_saas");
+    expect(business.result.plan.some((item) => item.provider === "github" && item.track === "demand")).toBe(false);
+    expect(developer.result.strategy.archetype).toBe("developer_infrastructure");
+    expect(developer.result.plan.some((item) => item.provider === "github" && item.track === "demand")).toBe(true);
+  });
+
+  it("finds potential customers without any public buying signal, and never claims they want to buy", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    const customers = result.opportunities.filter((item) => item.track === "customers");
+    expect(customers.length).toBeGreaterThan(0);
+    for (const item of customers) {
+      expect(item.demand).toBeNull();
+      expect(item.account).not.toBeNull();
+      expect(item.uncertainties.join(" ")).toMatch(/not buying intent/);
+      expect(item.subject.kind).toBe("company");
+    }
+    expect(result.limitations.join(" ")).toMatch(/workflow, not demand/);
+  });
+
+  it("only shows a contact route the organisation publishes on its own site", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    const routes = result.opportunities.flatMap((item) => (item.account?.contactRoute ? [item.account.contactRoute.value] : []));
+    expect(routes).toEqual(["https://brightpath-agency.example/contact"]);
+  });
+
+  it("never passes on an audience size the page doesn't state", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    for (const item of result.opportunities.filter((entry) => entry.channel)) expect(item.channel!.audienceFit).not.toMatch(/\d/);
+  });
+
+  it("keeps only competitors their own site confirms", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    expect(result.competitors.map((item) => item.name)).toEqual(["Shortbird"]);
+  });
+
+  it("reports metrics that reconcile with the result", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    const { metrics } = result;
+    expect(metrics.qualifiedOpportunities).toBe(result.opportunities.length);
+    expect(Object.values(metrics.byLabel).reduce((sum, value) => sum + (value ?? 0), 0)).toBe(result.opportunities.length);
+    expect(Object.values(metrics.byTrack).reduce((sum, value) => sum + (value?.qualified ?? 0), 0)).toBe(result.opportunities.length);
+    expect(metrics.screenedOut + metrics.triagedOut + metrics.assessed + metrics.eligibleNotAssessed + metrics.repositoriesRejected + (metrics.rejectionReasons.fetch_failed ?? 0)).toBe(metrics.candidatesDiscovered);
+    expect(result.usage.llmCalls).toBe(6);
+    expect(result.usage.actualUsd).toBeNull();
+  });
+
+  it("strips flattery from drafts, requires disclosure, and drafts only where a message fits", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    const drafted = result.opportunities.filter((item) => item.messageDraft);
+    expect(drafted.length).toBeGreaterThan(0);
+    for (const item of drafted) {
+      expect(["reply_in_thread", "contact_company"]).toContain(item.action.kind);
+      expect(item.messageDraft).not.toMatch(/amazing|as we discussed|great chatting|@/i);
+      expect(item.messageDraft).toMatch(/founder of/);
+    }
+  });
+});
+
+describe("GitHub repository quality", () => {
+  it("rejects an integration request in an exercise repository before any model time is spent", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL);
+    const exercise = result.rejected.find((item) => item.url.includes("skills-integrate-mcp-with-copilot"));
+    expect(exercise?.reason).toBe("inactive_project");
+    expect(exercise?.detail).toMatch(/template/);
+    expect(result.opportunities.find((item) => item.subject.name.includes("skills-integrate"))).toBeUndefined();
+    expect(result.opportunities.find((item) => item.subject.name === "campaignkit/campaignkit")?.label).toBe("ready_to_pursue");
+  });
+
+  it("takes repository look-ups from the GitHub request pool, never adding requests", async () => {
+    const { world, result } = await runOfflineEvaluation(LINKWELL, { limits: { githubSearches: 2, repoChecks: 3 } });
+    expect(world.calls.github).toBeLessThanOrEqual(2);
+    expect(result.usage.githubRequests).toBe(world.calls.github);
+    expect(result.usage.repoChecks).toBeGreaterThanOrEqual(1);
+  });
+
+  it("does not assess GitHub candidates it couldn't check", async () => {
+    const { world, result } = await runOfflineEvaluation(LINKWELL, { limits: { githubSearches: 1, repoChecks: 3 } });
+    expect(world.calls.github).toBe(1);
+    expect(result.usage.repoChecks).toBe(0);
+    expect(result.opportunities.filter((item) => item.discoveredVia.provider === "github")).toEqual([]);
+    for (const item of result.rejected.filter((entry) => entry.provider === "github" && entry.reason === "not_assessed")) expect(item.detail).toMatch(/GitHub request budget/);
+  });
+});
+
+describe("Exa (optional provider)", () => {
+  const NORTHWIND = "https://northwind-agency.example/";
+  const withExa: EvalWorld = {
+    ...LINKWELL,
+    plan: {
+      queries: [
+        { track: "customers", angle: "segment_workflow", provider: "exa", segmentId: "S1", query: "a digital marketing agency that runs campaigns and monthly link reporting for retail clients", rationale: "Agencies by description." },
+        ...LINKWELL.plan.queries,
+      ],
+    },
+    exa: {
+      "a digital marketing agency that runs campaigns and monthly link reporting for retail clients": [
+        { url: NORTHWIND, title: "Northwind Agency" },
+        // Same company the web search finds through another page.
+        { url: "https://brightpath-agency.example/", title: "Brightpath Digital" },
+      ],
+    },
+    pages: {
+      ...LINKWELL.pages,
+      [NORTHWIND]: page(NORTHWIND, "Northwind Agency", "# Northwind Agency\n\nNorthwind Agency runs campaigns for twenty retail clients. We build every campaign link by hand in a spreadsheet of UTM tags and send each client a monthly click report.", { links: ["https://northwind-agency.example/contact"], siteName: "Northwind Agency" }),
+    },
+    assessments: {
+      ...LINKWELL.assessments,
+      [NORTHWIND]: assess({
+        relation: "customer_company",
+        quote: "We build every campaign link by hand in a spreadsheet of UTM tags and send each client a monthly click report.",
+        problem: "An agency builds campaign links by hand in a UTM spreadsheet and reports clicks monthly.",
+        solvesStatedProblem: "yes",
+        matchedCapabilityIds: ["K3", "K2"],
+        fitExplanation: "Shared UTM templates and click analytics replace the spreadsheet.",
+        organisationName: "Northwind Agency",
+        decisionMakerRole: "Head of operations",
+        outreachAngle: "They keep UTM tags in a spreadsheet.",
+        action: "contact_company",
+        actionSummary: "Contact them about the UTM spreadsheet.",
+      }),
+    },
+  };
+
+  it("is off unless it has both a key and a budget", async () => {
+    for (const options of [{ exa: true }, { limits: { exaSearches: 2 } }]) {
+      const { world, result } = await runOfflineEvaluation(withExa, options);
+      expect(world.calls.exa).toEqual([]);
+      expect(result.strategy.sources.find((source) => source.provider === "exa")?.tracks).toEqual([]);
+      expect(result.usage.exaRequests).toBe(0);
+    }
+  });
+
+  it("finds companies by description, replacing (not adding) web searches, and quotes only the page it read", async () => {
+    const plain = await runOfflineEvaluation(withExa);
+    const { world, result } = await runOfflineEvaluation(withExa, { exa: true, limits: { exaSearches: 2 } });
+    expect(world.calls.exa).toHaveLength(1);
+    const [call] = world.calls.exa;
+    expect(call.apiKey).toBe("scripted-exa-key");
+    expect(call.body).toMatchObject({ type: "auto", category: "company", numResults: 8 });
+    expect(call.body).not.toHaveProperty("contents");
+    expect(call.body).not.toHaveProperty("startPublishedDate");
+    // Never more searches in total than without Exa.
+    expect(world.calls.web + world.calls.exa.length).toBeLessThanOrEqual(plain.world.calls.web);
+    const northwind = result.opportunities.find((item) => item.subject.name === "Northwind Agency");
+    expect(northwind).toMatchObject({ track: "customers", label: "strong_fit", discoveredVia: { provider: "exa" } });
+    expect(northwind!.evidence[0]).toMatchObject({ provider: "exa", extractionMethod: "page_scrape" });
+    expect(result.usage.exaRequests).toBe(1);
+    expect(result.usage.estimatedUsd).toBeGreaterThan(plain.result.usage.estimatedUsd - 0.05);
+    // The key is never stored anywhere in the result or state.
+    expect(JSON.stringify(result)).not.toContain("scripted-exa-key");
+  });
+
+  it("keeps one candidate per company across providers", async () => {
+    const { result } = await runOfflineEvaluation(withExa, { exa: true, limits: { exaSearches: 2 } });
+    expect(result.rejected.find((item) => item.url === "https://brightpath-agency.example/")).toMatchObject({ reason: "duplicate" });
+    expect(result.opportunities.filter((item) => item.subject.name === "Brightpath Digital")).toHaveLength(1);
+  });
+
+  it("finishes without Exa results when Exa rejects the key or is out of credits", async () => {
+    for (const status of [401, 402]) {
+      const { world, result } = await runOfflineEvaluation(withExa, { exa: true, exaStatus: status, limits: { exaSearches: 2 } });
+      expect(world.calls.exa).toHaveLength(1);
+      expect(result.opportunities.some((item) => item.subject.name === "Brightpath Digital")).toBe(true);
+      expect(result.limitations.join(" ")).toMatch(status === 401 ? /Exa rejected its API key/ : /budget stopped some searches/);
+    }
+  });
+});
+
+describe("partial failures and budgets", () => {
+  it("finishes with partial results when a provider times out", async () => {
+    const { result } = await runOfflineEvaluation(LINKWELL, { hnTimeout: true });
+    expect(result.completeness).toBe("partial");
+    expect(result.limitations.join(" ")).toMatch(/Hacker News searches failed/);
+    expect(result.metrics.byProvider.hackernews?.failed).toBeGreaterThan(0);
+    expect(result.opportunities.some((item) => item.track === "customers")).toBe(true);
+  });
+
+  it("finishes when GitHub is down", async () => {
+    const { result } = await runOfflineEvaluation(MAILFORGE, { githubDown: true });
+    expect(result.metrics.byProvider.github?.failed).toBeGreaterThan(0);
+    expect(result.opportunities.some((item) => item.discoveredVia.provider === "github")).toBe(false);
+  });
+
+  it("stops at the model-call limit and reports the rest as not assessed", async () => {
+    const { result, world } = await runOfflineEvaluation(LINKWELL, { limits: { llmCalls: 4 } });
+    expect(Object.values(world.calls.llm).reduce((sum, count) => sum + count, 0)).toBe(4);
+    expect(result.metrics.rejectionReasons.not_assessed).toBeGreaterThan(0);
+    expect(result.limitations.join(" ")).toMatch(/model budget/);
+    expect(result.completeness).toBe("partial");
+  });
+
+  it("counts failed model attempts against the cap", async () => {
+    const { result, world } = await runOfflineEvaluation(LINKWELL, { modelFailures: 1 });
+    const sent = Object.values(world.calls.llm).reduce((sum, count) => sum + count, 0);
+    expect(result.usage.llmCalls).toBe(sent);
+    expect(sent).toBe(7);
+  });
+
+  it("makes no web calls when the web budget is zero", async () => {
+    const { world, result } = await runOfflineEvaluation(LINKWELL, { limits: { webSearches: 0, scrapes: 0 } });
+    expect(world.calls.web).toBe(0);
+    expect(world.calls.scrape).toEqual([]);
+    expect(result.opportunities.some((item) => item.track === "demand")).toBe(true);
+  });
+
+  it("keeps the cap when a crashed worker already spent part of it", async () => {
+    const world = scriptedWorld(LINKWELL, { limits: { webSearches: 3 } });
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    // A worker sent two searches, then died before saving its state.
+    for (let index = 0; index < 2; index += 1) expect(await reserveDurably(world.store, run!.runId!, "web_search", 3)).toBe(true);
+    await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(world.calls.web).toBe(1);
+  });
+
+  it("refuses to spend when the spend ledger isn't available", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const id = await seedAnalysis(world.store, LINKWELL);
+    // Simulates a database without the spend-ledger migration.
+    const getResearch = world.store.getResearch.bind(world.store);
+    world.store.getResearch = async (...args) => {
+      const run = await getResearch(...args);
+      return run && { ...run, runId: null };
+    };
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(run?.status).toBe("failed");
+    expect(run?.error).toMatchObject({ code: "config_missing", retryable: false });
+    expect(world.calls.llm).toEqual({});
+    expect(world.calls.web).toBe(0);
+  });
+
+  it("fails clearly (and retryably) when every search fails", async () => {
+    const world = scriptedWorld(MAILFORGE, { hnTimeout: true, githubDown: true, limits: { webSearches: 0 } });
+    const id = await seedAnalysis(world.store, MAILFORGE);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(run?.status).toBe("failed");
+    expect(toOpportunityView(run!).error).toMatchObject({ retryable: true });
+  });
+});
+
+describe("continuation and execution safety", () => {
+  it("runs one step per call and resumes from persisted state", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const id = await seedAnalysis(world.store, LINKWELL);
+    await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    const phases: string[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      const run = await advanceOpportunityResearch(world.deps, id, EVAL_OWNER);
+      phases.push(toOpportunityView(run!).phase);
+      if (run?.status === "completed") break;
+    }
+    expect(phases).toEqual(["plan", "search", "triage", "read", "assess", "done"]);
+    expect(world.calls.llm.research_strategy).toBe(1);
+  });
+
+  it("prevents duplicate execution when two requests advance at once", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const id = await seedAnalysis(world.store, LINKWELL);
+    await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    await Promise.all([advanceOpportunityResearch(world.deps, id, EVAL_OWNER), advanceOpportunityResearch(world.deps, id, EVAL_OWNER)]);
+    expect(world.calls.llm.research_strategy).toBe(1);
+  });
+
+  it("recovers after a worker dies mid-step once its lease expires", async () => {
+    let now = Date.parse("2026-12-12T00:00:00Z");
+    const world = scriptedWorld(LINKWELL);
+    const { MemoryAnalysisStore } = await import("@/lib/server/store/memory");
+    const store = new MemoryAnalysisStore(() => new Date(now));
+    world.deps.store = store;
+    world.deps.clock = () => now;
+    const id = await seedAnalysis(store, LINKWELL);
+    await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    const stale = await store.claimResearch(id, KIND, 75, 3);
+    expect(stale).not.toBeNull();
+    await advanceOpportunityResearch(world.deps, id, EVAL_OWNER);
+    expect(world.calls.llm.research_strategy).toBeUndefined();
+    now += 76_000;
+    const run = await advanceOpportunityResearch(world.deps, id, EVAL_OWNER);
+    expect(world.calls.llm.research_strategy).toBe(1);
+    expect(run?.status).toBe("queued");
+    expect(await store.saveResearch(id, KIND, stale!, { status: "queued", step: "plan", state: {}, result: null, resultVersion: null, error: null, resetAttempts: true })).toBe(false);
+  });
+
+  it("retries a transient failure, keeps progress, and gives up after the attempt limit", async () => {
+    const world = scriptedWorld(LINKWELL, { limits: { llmCalls: 20 } });
+    const original = world.deps.llm!;
+    let planFailures = 0;
+    world.deps.llm = (async (request: Parameters<typeof original>[0]) => {
+      if (request.name === "opportunity_plan") {
+        planFailures += 1;
+        throw new AppError("provider_busy", "rate limited");
+      }
+      return original(request);
+    }) as typeof original;
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    // Three step attempts, each with one in-call retry.
+    expect(planFailures).toBe(6);
+    expect(world.calls.llm.research_strategy).toBe(1);
+    expect(run?.status).toBe("failed");
+    expect(run?.error).toMatchObject({ code: "provider_busy", retryable: true });
+  });
+
+  it("fails immediately, without retrying, when configuration is missing", async () => {
+    const world = scriptedWorld(LINKWELL);
+    let calls = 0;
+    world.deps.llm = (async () => {
+      calls += 1;
+      throw new AppError("config_missing", "GEMINI_API_KEY is not set");
+    }) as typeof world.deps.llm;
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(calls).toBe(1);
+    expect(run?.status).toBe("failed");
+    expect(run?.error?.retryable).toBe(false);
+  });
+
+  it("drops source bodies from stored state once complete", async () => {
+    const { world, analysisId } = await runOfflineEvaluation(LINKWELL);
+    const run = await world.store.getResearch(analysisId, KIND);
+    expect(Object.keys(parseState(run!.state)).sort()).toEqual(["startedAtMs", "usage"]);
+    expect(JSON.stringify(run!.result)).not.toContain("Visit us for seasonal menus");
+  });
+
+  it("reading results never calls a provider", async () => {
+    const { world, analysisId } = await runOfflineEvaluation(LINKWELL);
+    const before = JSON.stringify(world.calls);
+    const run = await advanceOpportunityResearch(world.deps, analysisId, EVAL_OWNER);
+    toOpportunityView(run!);
+    expect(JSON.stringify(world.calls)).toBe(before);
+  });
+
+  it("asks for a re-run instead of showing a result from an older schema", () => {
+    const view = toOpportunityView({
+      analysisId: "a",
+      kind: KIND,
+      status: "completed",
+      step: "done",
+      stepAttempts: 0,
+      leaseExpiresAt: null,
+      leaseToken: null,
+      state: {},
+      result: { version: 1, opportunities: [] },
+      error: null,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    } as never);
+    expect(view.result).toBeNull();
+    expect(view.error).toMatchObject({ title: "Research needs a re-run", retryable: true });
+  });
+});
+
+describe("access and safety", () => {
+  it("refuses another owner's analysis", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const id = await seedAnalysis(world.store, LINKWELL);
+    await expect(startOpportunityResearch(world.deps, id, "f".repeat(64))).rejects.toMatchObject({ code: "not_found" });
+    await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    await expect(advanceOpportunityResearch(world.deps, id, "f".repeat(64))).rejects.toMatchObject({ code: "not_found" });
+    expect(world.calls.llm).toEqual({});
+  });
+
+  it("blocks private addresses with the real DNS-checked guard and never reads them", async () => {
+    const world = scriptedWorld(LINKWELL);
+    world.deps.assertSafeUrl = undefined;
+    world.deps.lookup = async (hostname) => [{ address: hostname === "agency-corp.com" ? "10.0.0.5" : "93.184.216.34" }];
+    world.deps.searchWeb = async () => [{ url: "https://agency-corp.com/services", title: "Services — Agency Corp", description: "We run campaigns for clients.", position: 1 }];
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    const result = toOpportunityView(run!).result!;
+    expect(result.rejected.find((item) => item.url.includes("agency-corp.com"))?.reason).toBe("unsafe_url");
+    expect(world.calls.scrape.some((url) => url.includes("agency-corp.com"))).toBe(false);
+  });
+
+  it("is rate limited per owner", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const { fixtureWebsite } = await import("@/test/fixtures");
+    const ids = [];
+    for (let index = 0; index < 6; index += 1) {
+      const { id } = await world.store.createOrReuse({ ownerHash: EVAL_OWNER, submittedUrl: `https://p${index}.example`, normalizedUrl: `https://p${index}.example/`, domain: `p${index}.example`, dedupeWindowSeconds: 0 });
+      await world.store.saveProfile(id, { profile: LINKWELL.profile, website: fixtureWebsite, usage: { provider: "gemini", model: "m", promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: null, attempts: 1 }, schemaVersion: 3 });
+      ids.push(id);
+    }
+    for (const id of ids.slice(0, 5)) await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    await expect(startOpportunityResearch(world.deps, ids[5], EVAL_OWNER)).rejects.toMatchObject({ code: "rate_limited" });
+  });
+});
+
+describe("migration safety", () => {
+  const sql = readFileSync("supabase/migrations/20261215000000_opportunity_research.sql", "utf8").replace(/--.*$/gm, "");
+  it("is additive and grants nothing to client roles", () => {
+    expect(sql).not.toMatch(/drop\s+(table|column)/i);
+    expect(sql).not.toMatch(/\bdelete\b|\btruncate\b|\bupdate\s+public\./i);
+    expect(sql).not.toMatch(/grant[^;]*\b(anon|authenticated)\b/i);
+    expect(sql).toMatch(/check \(kind in \('prospects', 'market', 'opportunities'\)\)/);
+  });
+
+  it("adds the spend ledger additively: no drops, no client grants, deletes only the restarted run's ledger", () => {
+    const ledger = readFileSync("supabase/migrations/20261216000000_research_spend_ledger.sql", "utf8").replace(/--.*$/gm, "");
+    expect(ledger).not.toMatch(/drop\s+(table|column|function)/i);
+    expect(ledger).not.toMatch(/grant[^;]*\b(anon|authenticated)\b/i);
+    expect(ledger).not.toMatch(/\btruncate\b|\bupdate\s+public\.analyses/i);
+    expect(ledger.match(/\bdelete\s+from\s+public\.(\w+)/gi)).toEqual(["delete from public.research_spend"]);
+    expect(ledger).toMatch(/add column if not exists run_id uuid not null default gen_random_uuid\(\)/);
+    expect(ledger).toMatch(/enable row level security/);
+    expect(ledger).toMatch(/where s\.used < p_cap/);
+  });
+});

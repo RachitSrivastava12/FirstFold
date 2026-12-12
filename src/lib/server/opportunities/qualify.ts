@@ -1,0 +1,684 @@
+import { createHash } from "node:crypto";
+import {
+  LABEL_ORDER,
+  STRONG_DEMAND_SIGNALS,
+  type ActionKind,
+  type ChannelType,
+  type Competitor,
+  type DemandSignal,
+  type EvidenceItem,
+  type Opportunity,
+  type OpportunityLabel,
+  type RejectedCandidate,
+  type RejectionReason,
+  type ResearchStrategy,
+  type ResearchTrack,
+} from "@/lib/intelligence/opportunities";
+import { FLATTERY, guardClaims } from "@/lib/server/intelligence/claims";
+import { normalizeForMatch } from "@/lib/server/intelligence/evidence";
+import { registrableDomain } from "@/lib/server/extraction/discovery";
+import { looksLikeArtifact, topicTerms } from "@/lib/server/research/model";
+import type { ProductBrief } from "@/lib/server/opportunities/brief";
+import type { RawAssessment } from "@/lib/server/opportunities/assess";
+import { ageInDays, CHANNEL_PAGE, rejection, sellsCategory } from "@/lib/server/opportunities/screen";
+import { needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
+
+/**
+ * Deterministic commercial qualification. The model proposes; these rules
+ * decide. Every rule is pure and unit-tested, and every rejection carries a
+ * reason the founder (and the eval report) can read.
+ *
+ * Principles:
+ * - Competitors, people building their own version, existing customers and
+ *   channels are never shown as customers.
+ * - Capability overlap never implies buying intent; buying intent needs the
+ *   author's own words about paying.
+ * - The product must solve the specific stated problem, not a related topic.
+ * - Every opportunity needs a realistic, appropriate next action; a real
+ *   signal without one is reported as a rejection with that reason.
+ */
+
+export type QualifyContext = {
+  brief: ProductBrief;
+  strategy: ResearchStrategy;
+  competitors: Competitor[];
+  now: number;
+  recencyDays: number;
+  retrievedAt: string;
+};
+
+export type Outcome = { opportunity: Opportunity } | { rejected: RejectedCandidate };
+
+const reject = (source: FoundSource, reason: RejectionReason, detail: string | null = null): { rejected: RejectedCandidate } => ({ rejected: rejection(source, reason, detail) });
+const hashText = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
+
+function clip(text: string, max: number): string {
+  const trimmed = text.replace(/\s+/g, " ").trim();
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1).trimEnd()}…`;
+}
+
+/* ----------------------------------------------------------------------------
+ * Quote verification
+ * ------------------------------------------------------------------------- */
+
+function fragments(quote: string): string[] {
+  return quote
+    .split(/\.{3}|…/)
+    .map((fragment) => normalizeForMatch(fragment).replace(/^["'\s]+|["'\s]+$/g, "").trim())
+    .filter(Boolean);
+}
+
+function contains(haystack: string | null | undefined, quote: string): boolean {
+  if (!haystack) return false;
+  const normal = normalizeForMatch(haystack);
+  const parts = fragments(quote);
+  return parts.length > 0 && parts.join(" ").length >= 12 && parts.every((part) => normal.includes(part));
+}
+
+/**
+ * Where a quote was found. Only "author" is valid evidence: text in the
+ * thread title or a page title was written by someone else (or isn't a
+ * statement), so a match there is a misattribution.
+ */
+export function locateQuote(quote: string, source: Pick<FoundSource, "body" | "context" | "title">): "author" | "elsewhere" | "missing" {
+  if (!quote.trim()) return "missing";
+  if (contains(source.body, quote)) return "author";
+  if (contains(source.context, quote) || contains(source.title, quote)) return "elsewhere";
+  return "missing";
+}
+
+const inAuthorText = (quote: string, source: FoundSource) => quote.trim().length > 0 && locateQuote(quote, source) === "author";
+
+/* ----------------------------------------------------------------------------
+ * Words that must be present for a claim to stand
+ * ------------------------------------------------------------------------- */
+
+/** The existing solution is something they run themselves, not a product they buy. */
+const SELF_RUN = /\b(?:our own|in-house|in house|ourselves|self-run|self-built|we built|homegrown|home-grown)\b/i;
+
+/** An author's later edit saying the problem is solved ("EDIT: solved", "Update: problem solved"). */
+export const SOLVED_UPDATE = /\b(?:edit|update|edited|updated)\b\s*[:\-–—]?[^.\n]{0,40}?\b(?:solved|resolved|fixed|sorted)\b|\bproblem (?:is |was |now )?(?:solved|resolved|fixed)\b|^\s*\[?(?:solved|resolved)\]?\b/im;
+
+export const ASKS_FOR_SOLUTION =
+  /\b(?:looking for|look for|recommend(?:ation)?s?|suggestions?|is there (?:a|an|any)|are there any|does anyone know|anyone know|any (?:good )?(?:tools?|services?|librar(?:y|ies)|apis?|apps?|products?|solutions?|alternatives?|providers?)|need (?:a|an|some)|searching for|what do (?:you|people|folks)(?: all)? use|what are (?:you|people) using|how do (?:you|people|folks)|anyone (?:using|tried)|we(?:'re| are) evaluating|evaluating|shopping for|in the market for|happy to pay|would pay|which (?:[a-z]+ ){0,2}(?:should (?:we|i)|do (?:you|people)) (?:use|pick|choose))\b/i;
+export const SEEKS_ALTERNATIVE = /\b(?:alternatives?|replace|replacement|switch(?:ing|ed)? (?:from|away|off)|migrat(?:e|ing) (?:from|off|away)|moving (?:off|away from)|instead of|ditch(?:ing)?|leav(?:e|ing))\b/i;
+export const STATES_BUDGET = /\b(?:pay|paid|paying|budget|pricing|buy|purchase|subscribe|subscription|willing to spend)\b/i;
+const SELF_HOSTING = /\b(?:self[- ]host(?:ed|ing|able)?|on[- ]prem(?:ise|ises)?|open[- ]source only|must be open[- ]source|no saas|run it ourselves|our own servers?)\b/i;
+const SUBMISSION = /\b(?:submit|submission|add your|list your|get listed|listing|sponsor(?:ship)?|advertis(?:e|ing)|apply|application|become a partner|partner program|contribut(?:e|ing)|pull request|feature your)\b/i;
+const NO_PROMOTION = /\b(?:no (?:self[- ]?)?promotion|self[- ]promotion (?:is )?(?:not allowed|prohibited|banned)|no advertising|no spam(?:ming)?|promotional posts (?:are|will be) removed|do not promote)\b/i;
+const ALLOWS_PROMOTION = /\b(?:share your (?:tool|product|project|startup)|show(?:case)? your (?:tool|product|project)|self[- ]promotion (?:is )?(?:allowed|welcome)|promotion (?:thread|channel)|launch (?:thread|day))\b/i;
+const ASKS_TO_INTEGRATE = /\b(?:add|support|integrat\w*|provider|adapter|plugin|connector)\b/i;
+
+/** Days since publication, or null when the date is unknown. */
+export { ageInDays };
+
+export function recencyLabel(age: number | null): Opportunity["recency"] {
+  if (age === null) return "unknown";
+  return age <= 180 ? "recent" : "older";
+}
+
+/* ----------------------------------------------------------------------------
+ * Drafts and contact routes
+ * ------------------------------------------------------------------------- */
+
+const FAMILIARITY = /\b(?:as (?:we|I) discussed|great (?:to|chatting|talking)|following up on our|good to (?:reconnect|meet you again)|you (?:told|mentioned to) me|our (?:last|previous) (?:call|chat|conversation)|hope you(?:'re| are) (?:well|doing well))\b/i;
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/;
+const UNSUPPORTED_NUMBERS = /\b\d+(?:\.\d+)?\s?(?:%|x\b|times (?:faster|cheaper|better))|\bguarantee/i;
+const DISCLOSES = /\bI(?:'ve| have)? (?:build|built|make|made|work on|run|created|maintain|founded|started)\b|\bI(?:'m| am) (?:the |a )?(?:founder|maker|builder|developer|creator)\b|\bmy (?:product|tool|startup|company|project)\b/i;
+
+/** A message draft we are willing to show: honest, disclosed, no invented familiarity or results. */
+export function sanitiseDraft(draft: string): string | null {
+  const guarded = guardClaims(draft).text;
+  const sentences = guarded.split(/(?<=[.!?])\s+/);
+  const kept = sentences.filter((sentence) => !EMAIL.test(sentence) && !FLATTERY.test(sentence) && !FAMILIARITY.test(sentence) && !UNSUPPORTED_NUMBERS.test(sentence));
+  const text = kept.join(" ").trim();
+  if (text.split(/\s+/).length < 12 || !DISCLOSES.test(text)) return null;
+  return text.slice(0, 1_200);
+}
+
+const CONTACT_PATH = /^\/(?:contact(?:-us)?|get-in-touch|talk-to-us|work-with-us|lets-talk|partners?|partnerships?|book-a-call|enquiries|inquiries)\/?$/i;
+const ROLE_MAILBOX = /^(?:hello|hi|info|contact|sales|partners?|partnerships|team|business|enquiries|inquiries|press|marketing|newbusiness|new-business)$/i;
+
+/**
+ * A contact route the organisation itself publishes on its own site: a
+ * contact page it links to, or a role mailbox (hello@, partnerships@…) on
+ * its own domain. Personal addresses are never extracted, guessed or
+ * enriched.
+ */
+export function findContactRoute(page: { url: string; links: string[]; content: string }, domain: string): { kind: "contact_page" | "role_email"; value: string } | null {
+  for (const link of page.links) {
+    try {
+      const url = new URL(link, page.url);
+      if ((url.protocol === "https:" || url.protocol === "http:") && registrableDomain(url.hostname) === domain && CONTACT_PATH.test(url.pathname)) {
+        return { kind: "contact_page", value: `https://${url.hostname}${url.pathname}`.replace(/\/$/, "") };
+      }
+    } catch {
+      // Ignore malformed links.
+    }
+  }
+  for (const match of page.content.matchAll(/\b([a-z0-9._-]{2,40})@([a-z0-9.-]+\.[a-z]{2,})\b/gi)) {
+    const [, local, host] = match;
+    if (ROLE_MAILBOX.test(local) && registrableDomain(host.toLowerCase()) === domain) return { kind: "role_email", value: `${local.toLowerCase()}@${host.toLowerCase()}` };
+  }
+  return null;
+}
+
+/* ----------------------------------------------------------------------------
+ * Shared checks
+ * ------------------------------------------------------------------------- */
+
+const RELATION_REJECTION: Partial<Record<RawAssessment["relation"], RejectionReason>> = {
+  competitor: "direct_competitor",
+  builds_own_solution: "builds_competitor",
+  existing_customer: "existing_customer",
+  vendor_marketing: "competitor_marketing",
+  generic_content: "generic_article",
+  hiring: "hiring_post",
+  other: "insufficient_evidence",
+};
+
+/** The track the evidence belongs to, from what the source turned out to be (not the query that found it). */
+function effectiveTrack(source: FoundSource, raw: RawAssessment): ResearchTrack | RejectionReason {
+  switch (raw.relation) {
+    case "customer_company":
+      // Only a business's own website can show its workflow.
+      if (!needsPageRead(source.provider)) return "insufficient_evidence";
+      return source.track === "customers" || source.sourceType === "web_page" ? "customers" : "insufficient_evidence";
+    case "person_with_need":
+      return "demand";
+    case "distribution_channel":
+    case "integration_opening":
+      return source.track === "customers" ? "channel_not_customer" : "distribution";
+    default:
+      return RELATION_REJECTION[raw.relation] ?? "insufficient_evidence";
+  }
+}
+
+/** Topic terms plus short acronyms (UTM, QR, API, SMS), which carry meaning but fall under the length cut. */
+function capabilityTerms(text: string): Set<string> {
+  const terms = topicTerms([text]);
+  for (const match of text.matchAll(/\b[A-Z]{2,5}\b/g)) terms.add(match[0].toLowerCase());
+  return terms;
+}
+
+function matchCapabilities(raw: RawAssessment, brief: ProductBrief, statedNeed: string) {
+  const byId = new Map(brief.capabilities.map((item) => [item.id, item]));
+  const needTerms = topicTerms([statedNeed]);
+  const needWords = new Set(statedNeed.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  return [...new Set(raw.matchedCapabilityIds.map((id) => id.trim().toUpperCase()))]
+    .flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+    // Each capability must share a term with the stated need itself, so a long list can't pad the match.
+    .filter((capability) => [...capabilityTerms(capability.text)].some((term) => needTerms.has(term) || needWords.has(term)))
+    .slice(0, 3);
+}
+
+function evidenceItem(source: FoundSource, excerpt: string, role: EvidenceItem["role"], retrievedAt: string): EvidenceItem {
+  return {
+    url: source.url,
+    title: source.title ? clip(source.title, 300) : null,
+    sourceType: source.sourceType,
+    provider: source.provider,
+    role,
+    author: source.author ? clip(source.author, 120) : null,
+    publishedAt: source.publishedAt,
+    retrievedAt,
+    excerpt: clip(excerpt, 600),
+    verification: "verified",
+    extractionMethod: needsPageRead(source.provider) ? "page_scrape" : "structured_api",
+    contentHash: hashText(source.body ?? ""),
+  };
+}
+
+function addEvidence(list: EvidenceItem[], item: EvidenceItem) {
+  const normal = normalizeForMatch(item.excerpt);
+  if (list.some((existing) => normalizeForMatch(existing.excerpt).includes(normal) || normal.includes(normalizeForMatch(existing.excerpt)))) return;
+  list.push(item);
+}
+
+function ageLine(age: number | null): string {
+  if (age === null) return "Publication date unknown";
+  return age <= 60 ? `Posted ${age} days ago` : `Posted about ${Math.round(age / 30)} months ago`;
+}
+
+type Common = {
+  source: FoundSource;
+  raw: RawAssessment;
+  context: QualifyContext;
+  matched: ReturnType<typeof matchCapabilities>;
+  compatibility: Opportunity["compatibility"];
+  age: number | null;
+  evidence: EvidenceItem[];
+};
+
+/* ----------------------------------------------------------------------------
+ * Entry point
+ * ------------------------------------------------------------------------- */
+
+/** Turns one assessed source into an opportunity, or a rejection with its reason. */
+export function qualify(source: FoundSource, raw: RawAssessment | undefined, context: QualifyContext): Outcome {
+  const { brief } = context;
+  if (!raw) return reject(source, "not_assessed", "The model returned no assessment for this source.");
+
+  const track = effectiveTrack(source, raw);
+  if (!(track === "customers" || track === "demand" || track === "distribution")) return reject(source, track);
+
+  // Already uses the product.
+  const body = normalizeForMatch(source.body ?? "");
+  if (brief.domain.length >= 4 && body.includes(normalizeForMatch(brief.domain))) return reject(source, "existing_customer", `The page mentions ${brief.domain}.`);
+  // A page inviting submissions is a channel, whatever the model called it.
+  if (track === "customers" && CHANNEL_PAGE.test(`${source.title ?? ""}\n${(source.body ?? "").slice(0, 3_000)}`)) {
+    return reject(source, "channel_not_customer", "The page invites tools to submit or advertise: a channel, not a buyer.");
+  }
+
+  // A business whose own site sells this category is a competitor, whatever the model called it.
+  if (track === "customers" && sellsCategory(`${source.title ?? ""}\n${(source.body ?? "").slice(0, 3_000)}`, context.strategy)) {
+    return reject(source, "direct_competitor", "Their own site sells a product in this category.");
+  }
+
+  // Evidence: the main quote must be the author's (or site's) own words.
+  const where = locateQuote(raw.quote, source);
+  if (where === "elsewhere") return reject(source, "misattributed", "The quoted words were written by someone else.");
+  if (where === "missing") return reject(source, raw.quote.trim() ? "quote_not_found" : "insufficient_evidence", raw.quote.trim() ? clip(raw.quote, 200) : null);
+  if (looksLikeArtifact(raw.quote)) return reject(source, "insufficient_evidence", "The quote is navigation or a fragment, not a statement.");
+  if (raw.resolved === "yes") return reject(source, "resolved");
+  // The author's own update says it's solved, whatever the model concluded.
+  if (track === "demand" && SOLVED_UPDATE.test(source.body ?? "")) return reject(source, "resolved", "The author later marked it as solved.");
+
+  // Commercial exclusions.
+  if (raw.buildsInternally === "yes" && inAuthorText(raw.buildQuote, source)) return reject(source, "builds_in_house", clip(raw.buildQuote, 280));
+  const selfHosting = (raw.selfHostingRequired === "yes" && inAuthorText(raw.selfHostingQuote, source)) || SELF_HOSTING.test(`${raw.quote} ${raw.intentQuote}`);
+  if (selfHosting && !brief.selfHostable) return reject(source, "self_hosting_required", clip(raw.selfHostingQuote || raw.quote, 280));
+  const industryText = normalizeForMatch(`${raw.organisationName} ${raw.problem} ${(source.body ?? "").slice(0, 600)}`);
+  const excluded = brief.excludedIndustries.find((item) => normalizeForMatch(item).length >= 3 && industryText.includes(normalizeForMatch(item)));
+  if (excluded) return reject(source, "excluded_by_founder", excluded);
+
+  // Does the product solve this specific problem?
+  const statedNeed = [raw.quote, raw.intentQuote, raw.problem].join(" ");
+  const matched = matchCapabilities(raw, brief, statedNeed);
+  if (track !== "distribution") {
+    // A business account is worth contacting only if the product improves the workflow it shows, not part of it.
+    if (track === "customers" && raw.solvesStatedProblem === "partly") return reject(source, "workflow_without_fit", clip(raw.fitExplanation || "The product only partly improves the workflow their page shows.", 280));
+    if (raw.solvesStatedProblem === "no") return reject(source, "incompatible", clip(raw.cannotSatisfy || "The product wouldn't solve the stated problem.", 280));
+    if (matched.length === 0) return reject(source, "workflow_without_fit", "None of the product's capabilities addresses the stated need.");
+  }
+  const compatibility: Opportunity["compatibility"] = raw.solvesStatedProblem === "yes" && matched.length > 0 && !raw.cannotSatisfy.trim() ? "direct" : "partial";
+
+  const age = ageInDays(source.publishedAt, context.now);
+  const evidence: EvidenceItem[] = [evidenceItem(source, raw.quote, track === "customers" ? "workflow" : track === "demand" ? "need" : "audience", context.retrievedAt)];
+  const common: Common = { source, raw, context, matched, compatibility, age, evidence };
+  if (track === "demand") return qualifyDemand(common);
+  if (track === "customers") return qualifyCustomer(common);
+  return qualifyChannel(common);
+}
+
+/* ----------------------------------------------------------------------------
+ * Track B: active demand
+ * ------------------------------------------------------------------------- */
+
+const SIGNAL_LINE: Record<DemandSignal, string> = {
+  explicit_evaluation: "Asks for a solution in their own words",
+  alternative_seeking: "Asks for an alternative to a product they use",
+  competitor_dissatisfaction: "Complains about a competitor, about something you solve",
+  technical_requirement: "States a technical requirement (not a request to buy)",
+};
+
+function qualifyDemand({ source, raw, context, matched, compatibility, age, evidence }: Common): Outcome {
+  const { competitors } = context;
+  if (raw.demandSignal === "none") return reject(source, "insufficient_evidence", "No request, complaint or requirement in the author's words.");
+  if (age !== null && age > context.recencyDays) return reject(source, "stale", `Published ${source.publishedAt?.slice(0, 10)}`);
+
+  // The strongest signals need the author's own words to back them.
+  let signal: DemandSignal = raw.demandSignal;
+  const reasons: string[] = [];
+  const intentHere = inAuthorText(raw.intentQuote, source);
+  if (signal === "explicit_evaluation" && !(intentHere && ASKS_FOR_SOLUTION.test(raw.intentQuote))) {
+    signal = "technical_requirement";
+    reasons.push("Downgraded: they don't ask for a solution in their own words.");
+  }
+  if (signal === "alternative_seeking" && !(intentHere && SEEKS_ALTERNATIVE.test(raw.intentQuote))) {
+    signal = raw.competitorNamed.trim() ? "competitor_dissatisfaction" : "technical_requirement";
+    reasons.push("Downgraded: they don't ask for an alternative in their own words.");
+  }
+  let competitor: string | null = null;
+  if (signal === "competitor_dissatisfaction" || signal === "alternative_seeking") {
+    const named = normalizeForMatch(raw.competitorNamed);
+    const known = competitors.find((item) => named && (normalizeForMatch(item.name) === named || named.includes(normalizeForMatch(item.name))));
+    if (known && normalizeForMatch(source.body ?? "").includes(normalizeForMatch(known.name))) competitor = known.name;
+    else if (signal === "competitor_dissatisfaction") {
+      signal = "technical_requirement";
+      reasons.push("Downgraded: no known competitor is named in their text.");
+    }
+  }
+  // A complaint only matters if the product fixes what they complain about.
+  if (signal === "competitor_dissatisfaction" && compatibility !== "direct") {
+    return reject(source, "incompatible", `The complaint about ${competitor} isn't something the product clearly fixes.`);
+  }
+
+  // Who said it.
+  let subject: Opportunity["subject"];
+  if (source.provider === "hackernews") {
+    if (!source.author) return reject(source, "unverified_identity");
+    subject = { name: source.author, kind: "person", url: `https://news.ycombinator.com/user?id=${encodeURIComponent(source.author)}`, identity: "handle" };
+  } else if (source.provider === "github") {
+    if (!source.meta.repository) return reject(source, "unverified_identity");
+    subject = { name: source.meta.repository, kind: "project", url: `https://github.com/${source.meta.repository}`, identity: "handle" };
+  } else {
+    const handle = raw.authorHandle.trim();
+    if (handle.length < 2 || !normalizeForMatch(source.body ?? "").includes(normalizeForMatch(handle))) return reject(source, "unverified_identity", "No author handle could be confirmed on the page.");
+    subject = { name: clip(handle, 160), kind: "person", url: source.url, identity: "handle" };
+  }
+
+  // A realistic, appropriate way to respond.
+  const fresh = (days: number) => age !== null && age <= days;
+  let action: { kind: ActionKind; caution: string | null } | null = null;
+  let noActionWhy = "";
+  if (source.provider === "hackernews") {
+    if (fresh(14)) action = { kind: "reply_in_thread", caution: "Disclose that you built it and answer the question asked. Hacker News readers react badly to promotional replies." };
+    else noActionWhy = "the thread is too old for a reply to be seen, and Hacker News has no direct messages";
+  } else if (source.provider === "github") {
+    if (signal === "explicit_evaluation" && fresh(60)) action = { kind: "reply_in_thread", caution: "Only comment if it helps them choose, and disclose that you built the product. Unsolicited promotion in issues is treated as spam." };
+    else noActionWhy = "an issue is for the project's own work; commenting unprompted would be promotion";
+  } else if (source.sourceType === "forum_post" || source.sourceType === "forum_comment") {
+    if (fresh(90)) action = { kind: "reply_in_thread", caution: "Check the forum's rules on self-promotion first, disclose that you built it, and answer the question asked." };
+    else noActionWhy = age === null ? "we couldn't tell when it was posted, so the thread may be dead" : "the thread is too old to reply to";
+  } else {
+    noActionWhy = "the page offers no public way to respond";
+  }
+  if (!action) return reject(source, "no_realistic_action", `${SIGNAL_LINE[signal]}, but ${noActionWhy}.`);
+
+  if (intentHere) addEvidence(evidence, evidenceItem(source, raw.intentQuote, "intent", context.retrievedAt));
+  // Budget in the author's own verified words, alongside an actual request. Capability overlap never counts.
+  const asking = signal === "explicit_evaluation" || signal === "alternative_seeking";
+  const buyingIntent: "stated" | "not_stated" = asking && ((intentHere && STATES_BUDGET.test(raw.intentQuote)) || STATES_BUDGET.test(raw.quote)) ? "stated" : "not_stated";
+  const unresolved = raw.resolved === "no";
+  const strong = STRONG_DEMAND_SIGNALS.includes(signal) && compatibility === "direct" && unresolved && age !== null && age <= 180;
+  const label: OpportunityLabel = strong ? "strong_demand" : "possible_demand";
+  if (!strong && STRONG_DEMAND_SIGNALS.includes(signal)) {
+    reasons.push(compatibility !== "direct" ? "Capped: the product only partly fits." : !unresolved ? "Capped: we can't tell whether it's still unresolved." : "Capped: no recent publication date.");
+  }
+
+  const draft = raw.messageDraft.trim() ? sanitiseDraft(raw.messageDraft) : null;
+  return {
+    opportunity: {
+      id: source.key,
+      track: "demand",
+      label,
+      relationship: "customer",
+      rankingReasons: [
+        SIGNAL_LINE[signal],
+        ...reasons,
+        compatibility === "direct" ? "The product solves the stated problem" : "The product partly fits",
+        ageLine(age),
+        buyingIntent === "stated" ? "Mentions paying or budget" : "No buying intent stated",
+      ].slice(0, 7),
+      subject,
+      summary: clip(guardClaims(raw.problem).text || raw.problem || "See the quoted evidence.", 400),
+      evidence: evidence.slice(0, 4),
+      compatibility,
+      matchedCapabilities: matched.map((item) => clip(item.text, 300)),
+      fitExplanation: clip(guardClaims(raw.fitExplanation).text, 500),
+      limitations: raw.cannotSatisfy.trim() ? [clip(raw.cannotSatisfy, 300)] : [],
+      recency: recencyLabel(age),
+      ageDays: age,
+      demand: { signal, buyingIntent, resolution: unresolved ? "appears_unresolved" : "unknown", competitor },
+      account: null,
+      channel: null,
+      uncertainties: [
+        clip(raw.uncertainty || "Whether they still need this.", 300),
+        ...(buyingIntent === "not_stated" ? ["They haven't said they would pay."] : []),
+        ...(age === null ? ["We couldn't find when this was posted."] : []),
+      ].slice(0, 4),
+      action: { kind: action.kind, summary: clip(guardClaims(raw.actionSummary).text || "Reply in the thread with a direct answer to their question.", 400), caution: action.caution },
+      messageDraft: draft,
+      discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+    },
+  };
+}
+
+/* ----------------------------------------------------------------------------
+ * Track A: potential customers
+ * ------------------------------------------------------------------------- */
+
+function qualifyCustomer({ source, raw, context, matched, compatibility, evidence }: Common): Outcome {
+  const { competitors } = context;
+  const domain = source.meta.pageDomain ?? "";
+  if (!domain) return reject(source, "unverified_identity");
+
+  // Identity: the name must be the one the site itself uses.
+  const named = raw.organisationName.trim();
+  const pageText = `${source.title ?? ""} ${source.meta.siteName ?? ""} ${source.body ?? ""}`;
+  const nameOnSite = named.length >= 2 && normalizeForMatch(pageText).includes(normalizeForMatch(named));
+  const subject: Opportunity["subject"] = nameOnSite
+    ? { name: clip(named, 160), kind: "company", url: `https://${domain}/`, identity: "named_on_own_site" }
+    : { name: domain, kind: "company", url: `https://${domain}/`, identity: "domain_only" };
+
+  // What they use today, only if their page says so.
+  let existingSolution: string | null = null;
+  if (raw.existingSolution.trim() && inAuthorText(raw.existingSolutionQuote, source) && normalizeForMatch(raw.existingSolutionQuote).includes(normalizeForMatch(raw.existingSolution))) {
+    existingSolution = clip(raw.existingSolution, 200);
+    addEvidence(evidence, evidenceItem(source, raw.existingSolutionQuote, "existing_solution", context.retrievedAt));
+  }
+  const switching = existingSolution ? competitors.find((item) => normalizeForMatch(existingSolution!).includes(normalizeForMatch(item.name))) : undefined;
+
+  const contactRoute = source.meta.contactRoute ?? null;
+  // Already buying a tool for this from someone else: a switching sale, so never strong.
+  // Running it themselves ("our own Postfix servers") is the opposite: the product replaces work they do.
+  const selfRun = existingSolution !== null && SELF_RUN.test(raw.existingSolutionQuote);
+  const vendorInPlace = existingSolution !== null && !selfRun;
+  const strong = compatibility === "direct" && subject.identity === "named_on_own_site" && contactRoute !== null && !vendorInPlace;
+  const label: OpportunityLabel = strong ? "strong_fit" : "plausible_fit";
+  const reasons = [
+    "Their own site shows the workflow",
+    compatibility === "direct" ? "The product addresses that workflow directly" : "The product helps with part of the workflow",
+    ...(switching ? [`Uses ${switching.name} today (named on their site)`] : existingSolution ? [`Uses ${existingSolution} today (named on their site)`] : []),
+    ...(vendorInPlace ? ["Capped: they already buy a tool for this, so it's a switching sale"] : selfRun ? ["They run this themselves today"] : []),
+    subject.identity === "named_on_own_site" ? "Identity confirmed on their own site" : "Identified by domain only",
+    contactRoute ? "Publishes a contact route" : "No published contact route found",
+    "No buying intent shown: a fit, not demand",
+  ];
+  const friction = raw.adoptionFriction.trim() ? clip(guardClaims(raw.adoptionFriction).text, 300) : null;
+  const role = raw.decisionMakerRole.trim() && !/\b[A-Z][a-z]+ [A-Z][a-z]+\b/.test(raw.decisionMakerRole) ? clip(raw.decisionMakerRole, 120) : null;
+  // A model-written draft can introduce capabilities or customer counts that
+  // no source supports. Build the customer draft only from the quoted workflow
+  // and the product capability that passed the deterministic match.
+  const draft = contactRoute && matched.length
+    ? clip(`I'm the founder of ${context.brief.name}. Your site describes ${clip(raw.quote, 180).replace(/[.!?]+$/, "")}. I'm exploring whether ${matched[0].text} could help with that workflow. Is managing this across your team a problem worth solving?`, 1_200)
+    : null;
+
+  return {
+    opportunity: {
+      id: source.key,
+      track: "customers",
+      label,
+      relationship: "customer",
+      rankingReasons: reasons.slice(0, 7),
+      subject,
+      summary: clip(guardClaims(raw.problem).text || raw.problem || "See the quoted evidence.", 400),
+      evidence: evidence.slice(0, 4),
+      compatibility,
+      matchedCapabilities: matched.map((item) => clip(item.text, 300)),
+      fitExplanation: clip(`Their site describes this workflow. ${context.brief.name} lists ${matched.map((item) => item.text).join(", ")} as relevant capabilities. Whether the team needs another tool is unverified.`, 500),
+      limitations: raw.cannotSatisfy.trim() ? [clip(raw.cannotSatisfy, 300)] : [],
+      recency: "unknown",
+      ageDays: null,
+      demand: null,
+      account: {
+        workflow: clip(raw.problem, 300),
+        existingSolution,
+        adoptionFriction: friction,
+        decisionMakerRole: role,
+        contactRoute,
+        outreachAngle: raw.outreachAngle.trim() ? clip(guardClaims(raw.outreachAngle).text, 400) : null,
+      },
+      channel: null,
+      uncertainties: [
+        clip(raw.uncertainty || "Whether they feel this is a problem worth paying to solve.", 300),
+        "A relevant workflow is not buying intent: they haven't asked for this.",
+        ...(existingSolution ? [] : ["We don't know what they use for this today."]),
+      ].slice(0, 4),
+      action: {
+        kind: "contact_company",
+        summary: contactRoute ? "Check that the published route accepts product suggestions, then ask whether this workflow is a current problem." : "Find an appropriate business contact route and check whether this workflow is a current problem.",
+        caution: contactRoute
+          ? "Use the route they publish, keep it short, and lead with their workflow, not your product. Don't guess personal email addresses."
+          : "We didn't find a published contact route. Use only what their site publishes; don't guess personal email addresses.",
+      },
+      messageDraft: draft,
+      discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+    },
+  };
+}
+
+/* ----------------------------------------------------------------------------
+ * Track C: distribution
+ * ------------------------------------------------------------------------- */
+
+const CHANNEL_SUBJECT: Record<ChannelType, Opportunity["subject"]["kind"]> = {
+  directory: "directory",
+  newsletter: "publication",
+  community: "community",
+  integration_marketplace: "platform",
+  partner_program: "platform",
+  open_source_integration: "project",
+};
+
+function qualifyChannel({ source, raw, context, evidence, age }: Common): Outcome {
+  const { brief, strategy } = context;
+  if (raw.channelType === "none") return reject(source, "insufficient_evidence", "Not a channel with an audience.");
+  const type: ChannelType = source.provider === "github" ? "open_source_integration" : raw.channelType;
+
+  // The audience must overlap with the product's buyers, in the page's own words.
+  const channelTerms = topicTerms([source.title ?? "", (source.body ?? "").slice(0, 4_000)]);
+  const productTerms = topicTerms([brief.category ?? "", brief.audience ?? "", strategy.buyer, ...strategy.categoryTerms, ...strategy.workflows, ...brief.capabilities.map((item) => item.text)]);
+  const overlap = [...productTerms].filter((term) => channelTerms.has(term)).length;
+  if (overlap < 2) return reject(source, "workflow_without_fit", "The channel's content doesn't overlap with the product's audience.");
+
+  const submission = inAuthorText(raw.submissionQuote, source) && SUBMISSION.test(raw.submissionQuote) ? "verified" : "not_found";
+  if (submission === "verified") addEvidence(evidence, evidenceItem(source, raw.submissionQuote, "submission", context.retrievedAt));
+  const rules = inAuthorText(raw.rulesQuote, source) ? clip(raw.rulesQuote, 400) : null;
+  if (rules) addEvidence(evidence, evidenceItem(source, raw.rulesQuote, "rules", context.retrievedAt));
+  const promotionAllowed: "yes" | "restricted" | "unknown" = rules && NO_PROMOTION.test(rules) ? "restricted" : (rules && ALLOWS_PROMOTION.test(rules)) || ALLOWS_PROMOTION.test(source.body ?? "") ? "yes" : "unknown";
+
+  let action: { kind: ActionKind; caution: string | null } | null = null;
+  switch (type) {
+    case "directory":
+    case "integration_marketplace":
+      if (submission === "verified") action = { kind: "submit_listing", caution: "Follow the listing requirements on the page; describe the product accurately." };
+      break;
+    case "partner_program":
+      if (submission === "verified") action = { kind: "propose_partnership", caution: "Apply through the route the page describes." };
+      break;
+    case "newsletter":
+      if (submission === "verified") action = { kind: "pitch_newsletter", caution: "Sponsorships are paid: check the price before committing. Pitch something useful to their readers." };
+      break;
+    case "community":
+      action = {
+        kind: "join_community",
+        caution: promotionAllowed === "restricted" ? "The rules restrict promotion: take part and help; don't post the product." : "Read the rules before posting; participate before promoting, and disclose that you built it.",
+      };
+      break;
+    case "open_source_integration":
+      if (source.meta.state !== "closed" && ASKS_TO_INTEGRATE.test(raw.quote)) {
+        action = { kind: "contribute_integration", caution: "Offer to contribute the integration in the issue, disclose that you build the product, and follow the project's contribution guide." };
+      }
+      break;
+  }
+  if (!action) return reject(source, "no_realistic_action", "A relevant channel, but the page shows no way to get in.");
+
+  const ready = (submission === "verified" || (type === "open_source_integration" && action !== null && source.meta.repo?.checked === true) || (type === "community" && promotionAllowed === "yes")) && overlap >= 3 && promotionAllowed !== "restricted";
+  const label: OpportunityLabel = ready ? "ready_to_pursue" : "worth_checking";
+  // Never pass on audience sizes the page doesn't state verbatim; model text with numbers is dropped.
+  const audienceFit = raw.audienceFit.trim() && !/\d/.test(raw.audienceFit) ? clip(guardClaims(raw.audienceFit).text, 300) : "Audience described on the page; size not verified.";
+  const subjectName = raw.organisationName.trim() && normalizeForMatch(`${source.title ?? ""} ${source.meta.siteName ?? ""} ${source.body ?? ""}`).includes(normalizeForMatch(raw.organisationName))
+    ? raw.organisationName.trim()
+    : source.provider === "github" && source.meta.repository
+      ? source.meta.repository
+      : source.meta.siteName ?? source.title ?? source.meta.pageDomain ?? source.url;
+
+  return {
+    opportunity: {
+      id: source.key,
+      track: "distribution",
+      label,
+      relationship: type === "open_source_integration" || type === "partner_program" ? "integration_partner" : "channel",
+      rankingReasons: [
+        submission === "verified" ? "The page shows how to get in" : type === "open_source_integration" ? "An open request to add providers like yours" : "No submission route shown on the page",
+        `Audience overlaps with your buyers (${overlap} shared terms)`,
+        rules ? (promotionAllowed === "restricted" ? "Rules restrict promotion" : "Rules found on the page") : "Rules not found: check before posting",
+        ...(age !== null ? [ageLine(age)] : []),
+      ].slice(0, 7),
+      subject: { name: clip(subjectName, 160), kind: CHANNEL_SUBJECT[type], url: source.provider === "github" && source.meta.repository ? `https://github.com/${source.meta.repository}` : source.url, identity: source.provider === "github" ? "handle" : "channel_page" },
+      summary: clip(guardClaims(raw.problem).text || raw.problem || "A channel where your buyers gather.", 400),
+      evidence: evidence.slice(0, 4),
+      compatibility: "direct",
+      matchedCapabilities: [],
+      fitExplanation: clip(guardClaims(raw.fitExplanation).text, 500),
+      limitations: [],
+      recency: recencyLabel(age),
+      ageDays: age,
+      demand: null,
+      account: null,
+      channel: { type, submission, rules, promotionAllowed, audienceFit },
+      uncertainties: [
+        clip(raw.uncertainty || "How many relevant people it actually reaches.", 300),
+        "Audience size and results are not verified.",
+      ],
+      action: { kind: action.kind, summary: clip(guardClaims(raw.actionSummary).text || "Follow the route the page describes.", 400), caution: action.caution },
+      messageDraft: null,
+      discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+    },
+  };
+}
+
+/* ----------------------------------------------------------------------------
+ * Ranking
+ * ------------------------------------------------------------------------- */
+
+const TRACK_ORDER: Record<ResearchTrack, number> = { demand: 0, customers: 1, distribution: 2 };
+const SIGNAL_RANK: Record<DemandSignal, number> = { explicit_evaluation: 0, alternative_seeking: 1, competitor_dissatisfaction: 2, technical_requirement: 3 };
+const RECENCY_ORDER: Record<Opportunity["recency"], number> = { recent: 0, unknown: 1, older: 2 };
+
+function subjectKey(item: Opportunity): string {
+  return `${item.track}|${item.subject.kind}|${normalizeForMatch(item.subject.name)}`;
+}
+
+/** Commercial ordering within a track: label, fit, signal, evidence, freshness, reachability. */
+function compare(a: Opportunity, b: Opportunity): number {
+  return (
+    TRACK_ORDER[a.track] - TRACK_ORDER[b.track] ||
+    LABEL_ORDER[a.label] - LABEL_ORDER[b.label] ||
+    (a.compatibility === b.compatibility ? 0 : a.compatibility === "direct" ? -1 : 1) ||
+    (a.demand && b.demand ? SIGNAL_RANK[a.demand.signal] - SIGNAL_RANK[b.demand.signal] : 0) ||
+    Number(Boolean(b.account?.contactRoute)) - Number(Boolean(a.account?.contactRoute)) ||
+    b.evidence.length - a.evidence.length ||
+    RECENCY_ORDER[a.recency] - RECENCY_ORDER[b.recency] ||
+    (a.ageDays ?? 9_999) - (b.ageDays ?? 9_999) ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+/** Orders by track and commercial strength; keeps one opportunity per subject per track. */
+export function rankOpportunities(items: Opportunity[], maxPerTrack: number): { ranked: Opportunity[]; duplicates: Opportunity[]; overflow: Opportunity[] } {
+  const sorted = [...items].sort(compare);
+  const seen = new Set<string>();
+  const perTrack: Partial<Record<ResearchTrack, number>> = {};
+  const ranked: Opportunity[] = [];
+  const duplicates: Opportunity[] = [];
+  const overflow: Opportunity[] = [];
+  for (const item of sorted) {
+    const key = subjectKey(item);
+    if (seen.has(key) || seen.has(item.id)) {
+      duplicates.push(item);
+      continue;
+    }
+    if ((perTrack[item.track] ?? 0) >= maxPerTrack) {
+      overflow.push(item);
+      continue;
+    }
+    seen.add(key);
+    seen.add(item.id);
+    perTrack[item.track] = (perTrack[item.track] ?? 0) + 1;
+    ranked.push(item);
+  }
+  return { ranked, duplicates, overflow };
+}

@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 const links = [
   { href: "#how-it-works", label: "How it works" },
   { href: "#pricing", label: "Pricing" },
-  { href: "#demo", label: "Explore demo" },
+  { href: "/example", label: "Example workspace" },
+  { href: "/account", label: "My workspaces" },
 ] as const;
 
 export function Navbar() {

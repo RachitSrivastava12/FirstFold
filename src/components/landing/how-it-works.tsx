@@ -27,14 +27,14 @@ const steps: Step[] = [
   },
   {
     title: "Discover opportunities",
-    body: "It researches your market, finds potential customers and spots product improvements worth making.",
+    body: "See your first website findings, then start a focused search for customers, demand and channels.",
     drawing: <CustomersDrawing />,
     tone: "bg-sun-soft",
     tilt: "rotate-3",
   },
   {
     title: "Turn insights into action",
-    body: "You get a prioritised growth roadmap and an improved, interactive landing page.",
+    body: "Check the evidence, choose a next step, and keep promising opportunities in your tracker.",
     drawing: <GrowthDrawing />,
     tone: "bg-leaf-soft",
     tilt: "-rotate-3",

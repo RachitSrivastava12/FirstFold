@@ -28,7 +28,7 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
 const title = "FirstFold — You built the product. Now find your customers.";
 const description =
-  "Enter your website URL. FirstFold understands your product, finds the customers who need it, spots what's holding your site back, and hands you a prioritised growth plan.";
+  "Enter your website URL. FirstFold reviews your product and website, then finds evidence-backed customer opportunities and practical next steps.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

@@ -38,6 +38,8 @@ export type ScrapedPage = {
   description: string | null;
   language: string | null;
   ogSiteName: string | null;
+  /** The page's own published-time metadata, when it declares one. Never the retrieval date. */
+  publishedTime: string | null;
   markdown: string;
   links: string[];
   screenshotUrl: string | null;
@@ -61,6 +63,8 @@ type FirecrawlResponse = {
       description?: string | string[];
       language?: string | string[];
       ogSiteName?: string | string[];
+      publishedTime?: string | string[];
+      "article:published_time"?: string | string[];
       sourceURL?: string;
       url?: string;
       statusCode?: number;
@@ -70,6 +74,13 @@ type FirecrawlResponse = {
 };
 
 export type FirecrawlDeps = { fetch?: typeof fetch; apiKey?: string };
+
+/** An ISO date string, or null when absent or unparseable. */
+function validDate(value: string | null): string | null {
+  if (!value) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
 
 function first(value: string | string[] | undefined): string | null {
   const text = Array.isArray(value) ? value[0] : value;
@@ -118,6 +129,7 @@ export async function scrapePage(options: ScrapeOptions, deps: FirecrawlDeps = {
     description: first(metadata.description),
     language: first(metadata.language),
     ogSiteName: first(metadata.ogSiteName),
+    publishedTime: validDate(first(metadata.publishedTime) ?? first(metadata["article:published_time"])),
     markdown: data.markdown ?? "",
     links: Array.isArray(data.links) ? data.links.filter((link): link is string => typeof link === "string") : [],
     screenshotUrl: typeof data.screenshot === "string" && /^https:\/\//.test(data.screenshot) ? data.screenshot : null,
@@ -200,7 +212,15 @@ export type SearchResult = { url: string; title: string; description: string; po
 
 /** Web search (2 credits per 10 results). Results are untrusted third-party text. */
 export async function searchWeb(
-  options: { query: string; limit: number; excludeDomains?: string[]; timeoutMs: number; signal?: AbortSignal },
+  options: {
+    query: string;
+    limit: number;
+    excludeDomains?: string[];
+    /** Time filter, e.g. "qdr:y" for the past year (Firecrawl `tbs`). */
+    tbs?: string;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  },
   deps: FirecrawlDeps = {},
 ): Promise<SearchResult[]> {
   const apiKey = deps.apiKey ?? getFirecrawlApiKey();
@@ -212,6 +232,7 @@ export async function searchWeb(
     ignoreInvalidURLs: true,
   };
   if (options.excludeDomains?.length) body.excludeDomains = options.excludeDomains.slice(0, 30);
+  if (options.tbs && /^(?:qdr:[hdwmy]|sbd:1)$/.test(options.tbs)) body.tbs = options.tbs;
   const json = await firecrawlPost<{ success?: boolean; data?: { web?: unknown[] } | unknown[] }>(
     "search",
     body,
