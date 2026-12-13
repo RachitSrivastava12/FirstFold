@@ -6,6 +6,7 @@ import {
   RESEARCH_TRACKS,
   buyerModelLabel,
   competitorSchema,
+  opportunitySchema,
   opportunityResearchSchema,
   plannedQuerySchema,
   rejectedCandidateSchema,
@@ -41,7 +42,7 @@ import { competitorProfileMessages, competitorProfilesSchema, evidenceRefs, fall
 import { planMessages,
   refineMessages, researchPlanSchema, validatePlan, webTimeFilter } from "@/lib/server/opportunities/plan";
 import { checkGithubRepo, fetchHnAbout, PUBLISHING_DOMAINS, searchExa, searchGithubIssues, searchGithubRepos, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
-import { findContactRoute, painEvidence, qualify, rankOpportunities, type PainEvidence } from "@/lib/server/opportunities/qualify";
+import { findContactRoute, painEvidence, qualify, rankOpportunities, teamPageLink, teamPeopleSchema, teamPeopleMessages, verifyTeamPeople, type PainEvidence } from "@/lib/server/opportunities/qualify";
 import { individualBuyers, priority, screenCandidate, type ScreenContext } from "@/lib/server/opportunities/screen";
 import { isPublishingPlatform, ownerKey, profilesFromHnAbout, profilesFromPage } from "@/lib/server/opportunities/profiles";
 import { dedupeSources, needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
@@ -93,6 +94,8 @@ export type OpportunityDeps = {
   store: AnalysisStore;
   llm?: typeof generateStructured;
   searchWeb?: typeof searchWeb;
+  /** Resolves an opaque search redirect to its destination (tests inject a stub; never loads the page). */
+  resolveRedirect?: (url: string) => Promise<string | null>;
   scrape?: typeof scrapePage;
   /** Used by the Hacker News and GitHub providers. */
   fetch?: typeof fetch;
@@ -146,6 +149,8 @@ const foundSourceSchema = z.object({
     contactRoute: z.object({ kind: z.enum(["contact_page", "role_email"]), value: z.string() }).optional(),
     /** Profile links the prospect publishes (own site, own platform page, or own HN "about"). */
     profiles: z.array(z.object({ kind: z.enum(PROFILE_KINDS), url: z.string(), via: z.enum(["own_site", "source_page", "provider_api"]) })).optional(),
+    teamPage: z.string().optional(),
+    teamPeople: z.array(z.object({ name: z.string(), role: z.string().nullable(), sourceUrl: z.string(), quote: z.string() })).optional(),
   }),
 });
 
@@ -159,6 +164,14 @@ const stateSchema = z.object({
   assessDone: z.boolean().optional(),
   /** Hacker News profiles looked up for people who qualified. */
   peopleEnriched: z.boolean().optional(),
+  /**
+   * Findings that already passed every rule, published while the run
+   * continues. Recomputed from all assessments each time (so deduplication
+   * and ranking hold); the final result replaces it.
+   */
+  provisional: z.object({ at: z.string(), opportunities: z.array(z.unknown()), pain: z.array(z.unknown()) }).optional(),
+  /** Team pages of the strongest companies read for named decision-makers. */
+  decisionMakersDone: z.boolean().optional(),
   /** Competitor pages read and profiled (runs alongside the searches). */
   competitorsProfiled: z.boolean().optional(),
   /** 1: the planned searches. 2: a targeted follow-up from what pass 1 found and rejected. */
@@ -259,7 +272,13 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex").s
  * Context
  * ------------------------------------------------------------------------- */
 
-type Context = { analysisId: string; brief: ProductBrief; runKey: string };
+type Context = {
+  analysisId: string;
+  brief: ProductBrief;
+  runKey: string;
+  /** Saves the state mid-step (while the lease holds), so verified findings show before the step ends. */
+  checkpoint?: () => Promise<void>;
+};
 
 async function loadBrief(store: AnalysisStore, analysisId: string, ownerHash: string): Promise<ProductBrief> {
   const record = await store.getForOwner(analysisId, ownerHash);
@@ -322,12 +341,12 @@ export async function advanceOpportunityResearch(deps: OpportunityDeps, analysis
     parseState,
     // Keep only what explains the result; working data (source bodies) is dropped.
     finalState: (state) => ({ usage: state.usage, startedAtMs: state.startedAtMs }),
-    runStep: async (step, state, run) => {
+    runStep: async (step, state, run, checkpoint) => {
       // The brief is fixed at the start, so a mid-run edit can't mix two versions.
       state.brief ??= brief;
       // Paid requests need the persistent spend ledger; without it, refuse rather than spend unguarded.
       if (!run.runId) throw new AppError("config_missing", "Research spend ledger missing: apply supabase/migrations/20261216000000_research_spend_ledger.sql");
-      const context: Context = { analysisId, brief: state.brief as ProductBrief, runKey: run.runId };
+      const context: Context = { analysisId, brief: state.brief as ProductBrief, runKey: run.runId, checkpoint: () => checkpoint(state) };
       const next = await runStep(deps, context, step, state);
       return { step: next.step, state, result: next.result, resultVersion: OPPORTUNITY_SCHEMA_VERSION };
     },
@@ -395,7 +414,18 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
         }
         return { step: "read" };
       }
-      return (await readStep(deps, context, state)) ? { step: "assess" } : { step: "read" };
+      {
+        // Sources that need no page read (Hacker News, GitHub) are assessed while pages
+        // are read, so the first verified findings appear without waiting for every read.
+        const [read] = await Promise.all([
+          readStep(deps, context, state),
+          assessStep(deps, context, state, (source) => !needsPageRead(source.provider)).catch((error) => {
+            if (toAppError(error).code !== "budget_exceeded") deps.log?.("early assessment failed", { analysisId: context.analysisId, code: toAppError(error).code });
+            return false;
+          }),
+        ]);
+        return read ? { step: "assess" } : { step: "read" };
+      }
     case "assess": {
       if (!state.assessDone) {
         if (!(await assessStep(deps, context, state))) return { step: "assess" };
@@ -411,6 +441,10 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
       if (!state.peopleEnriched) {
         if (!(await enrichPeople(deps, context, state))) return { step: "assess" };
         state.peopleEnriched = true;
+      }
+      if (!state.decisionMakersDone) {
+        await findDecisionMakers(deps, context, state);
+        state.decisionMakersDone = true;
       }
       const { research, pain } = finalise(deps, context, state);
       research.market = await marketStep(deps, context, state, research, pain);
@@ -611,15 +645,15 @@ async function strategyStep(deps: OpportunityDeps, context: Context, state: Oppo
  * giving up: profiling runs beside search, so a 429 there is common, and the
  * shared cooldown would otherwise fail every later competitor instantly.
  */
-async function readAfterThrottle(deps: OpportunityDeps, context: Context, state: OpportunityState, url: string) {
+async function readAfterThrottle(deps: OpportunityDeps, context: Context, state: OpportunityState, url: string, purpose: "prospect" | "competitor" = "competitor") {
   try {
-    return await readPage(deps, context, state, url, "competitor");
+    return await readPage(deps, context, state, url, purpose);
   } catch (error) {
     if (toAppError(error).code !== "provider_busy") throw error;
     const wait = Math.min(Math.max(firecrawlCooling(deps), 2_000), 30_000);
     if (timeLeft(deps) < wait + RESERVE_MS * 2) throw error;
     await (deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))))(wait);
-    return readPage(deps, context, state, url, "competitor");
+    return readPage(deps, context, state, url, purpose);
   }
 }
 
@@ -648,9 +682,12 @@ async function competitorStep(deps: OpportunityDeps, context: Context, state: Op
       items.push({ competitor, pages });
     }
     if (items.length === 0) {
-      addLimitation(state, "Competitor websites couldn't be read in this run (the page reader was rate limited), so capabilities and pricing aren't compared.");
+      addLimitation(state, "Competitor websites couldn't be read in this run, so capabilities and pricing aren't compared.");
       return;
     }
+    // Name the ones that are missing rather than leaving silent gaps.
+    const unread = competitors.filter((competitor) => !items.some((item) => item.competitor === competitor)).map((competitor) => competitor.name);
+    if (unread.length > 0) addLimitation(state, `Couldn't read ${unread.slice(0, 3).join(", ")}${unread.length > 3 ? " and others" : ""}, so their capabilities and pricing aren't compared.`);
     const raw = await callModel(deps, context, state, {
       schema: competitorProfilesSchema,
       name: "competitor_profiles",
@@ -753,6 +790,30 @@ function qualifiedSoFar(deps: OpportunityDeps, context: Context, state: Opportun
     if ("opportunity" in outcome) out.push(outcome.opportunity);
   }
   return out;
+}
+
+/**
+ * Publishes what has qualified so far: the same qualify rules, ranking and
+ * deduplication as the final result, applied to every assessment made so
+ * far, then saved mid-step. Unassessed or rejected candidates never appear.
+ */
+async function publishProvisional(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<void> {
+  const qualifyContext = qualifyContextOf(deps, context, state);
+  const opportunities: Opportunity[] = [];
+  const pain: PainEvidence[] = [];
+  for (const source of assessedSources(state)) {
+    const raw = state.assessments?.[source.key] as RawAssessment | { missing: true } | { skipped: true } | undefined;
+    if (!raw || "skipped" in raw || "missing" in raw) continue;
+    const outcome = qualify(source, raw, qualifyContext);
+    if ("opportunity" in outcome) opportunities.push(outcome.opportunity);
+    const problem = painEvidence(source, raw, outcome, qualifyContext);
+    if (problem) pain.push(problem);
+  }
+  const { ranked } = rankOpportunities(opportunities, limitsFor(deps).maxOpportunities);
+  const previous = state.provisional;
+  if (previous && previous.opportunities.length === ranked.length && previous.pain.length === pain.length) return;
+  state.provisional = { at: qualifyContext.retrievedAt, opportunities: ranked, pain: pain.slice(0, 12) };
+  await context.checkpoint?.();
 }
 
 function secondPassWanted(deps: OpportunityDeps, context: Context, state: OpportunityState): boolean {
@@ -911,7 +972,7 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
           ? item.track === "customers" ? searchGithubRepos(search, { fetch: deps.fetch, now: clock() }) : searchGithubIssues(search, { fetch: deps.fetch })
           : item.provider === "exa"
             ? searchExa(exaRequest(item, search, excludeDomains, individuals, state), { fetch: deps.fetch, apiKey: deps.exaApiKey })
-            : searchWebSources({ ...search, tbs: timeFilter, excludeDomains }, { searchWeb: deps.searchWeb });
+            : searchWebSources({ ...search, tbs: timeFilter, excludeDomains }, { searchWeb: deps.searchWeb, resolveRedirect: deps.resolveRedirect });
     };
     try {
       let results: FoundSource[];
@@ -1084,14 +1145,24 @@ async function triageStep(deps: OpportunityDeps, context: Context, state: Opport
       return true;
     }
     const batch = pending.slice(0, TRIAGE_BATCH).map((source, index) => ({ id: candidateId(index), source }));
-    const output = await callModel(deps, context, state, {
-      schema: triageSchema,
-      name: "candidate_triage",
-      messages: triageMessages(context.brief, state.strategy!, batch),
-      maxOutputTokens: 2_500,
-      temperature: 0,
-      timeoutMs: 30_000,
-    });
+    let output: z.infer<typeof triageSchema>;
+    try {
+      output = await callModel(deps, context, state, {
+        schema: triageSchema,
+        name: "candidate_triage",
+        messages: triageMessages(context.brief, state.strategy!, batch),
+        maxOutputTokens: 2_500,
+        temperature: 0,
+        timeoutMs: 30_000,
+      });
+    } catch (error) {
+      // The dollar budget can run out before the call count does (2026-12-13 Ratel benchmark,
+      // second pass): keep what was already verified instead of failing the run.
+      if (toAppError(error).code !== "budget_exceeded") throw error;
+      addLimitation(state, "The model budget didn't allow screening every candidate; unscreened ones were kept in priority order.");
+      for (const source of pending) state.triaged![source.key] = "unscreened";
+      return true;
+    }
     for (const item of batch) {
       const verdict = output.verdicts.find((entry) => entry.id.trim().toUpperCase() === item.id);
       state.triaged[item.source.key] = verdict?.role ?? "unanswered";
@@ -1117,9 +1188,12 @@ function selectForAssessment(deps: OpportunityDeps, state: OpportunityState) {
   const alreadyAssessed = (state.done ?? []).length;
   // Pass 1 leaves model calls for the follow-up plan, its assessment and the synthesis when a second pass is possible.
   const held = !second && heldForSecondPass(limits).searches > 0;
-  const callsKept = held ? 4 : 1;
+  // The team-page step for named decision-makers keeps its own reads and one model call, so
+  // prospect reading can't starve it (it found no budget in the 2026-12-13 SendURL benchmark).
+  const peopleReads = (state.plan ?? []).some((item) => item.track === "customers") ? DECISION_MAKER_LOOKUPS : 0;
+  const callsKept = (held ? 4 : 1) + (peopleReads > 0 ? 1 : 0);
   const assessCapacity = Math.min(limits.sourcesAssessed - alreadyAssessed, Math.max(0, limits.llmCalls - callsKept - state.usage!.llmCalls) * ASSESS_BATCH);
-  const readsLeft = Math.max(0, limits.scrapes - prospectReadsUsed(state.usage!));
+  const readsLeft = Math.max(0, limits.scrapes - prospectReadsUsed(state.usage!) - peopleReads);
   // Pass 1 keeps about a quarter of the prospect reads for a second pass.
   let readBudget = held ? readsLeft - Math.floor(limits.scrapes / 4) : readsLeft;
   const selected: FoundSource[] = [];
@@ -1180,6 +1254,8 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
       if (page.siteName) source.meta.siteName = page.siteName.slice(0, 120);
       const route = findContactRoute({ url: page.url, links: page.links, content: page.content }, finalDomain);
       if (route) source.meta.contactRoute = route;
+      const team = teamPageLink(page.url, page.links, finalDomain);
+      if (team) source.meta.teamPage = team;
       const profiles = profilesFromPage(page.url, page.links);
       if (profiles.length) source.meta.profiles = profiles.map((item) => ({ ...item, via: isPublishingPlatform(page.url) ? "source_page" as const : "own_site" as const }));
       state.reads![source.key] = "ok";
@@ -1287,11 +1363,11 @@ async function checkRepositories(deps: OpportunityDeps, context: Context, state:
 const sourceId = (index: number) => `R${index + 1}`;
 
 /** Assesses batches while time and the model budget allow. Returns true when nothing is left to assess. */
-async function assessStep(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<boolean> {
+async function assessStep(deps: OpportunityDeps, context: Context, state: OpportunityState, only: (source: FoundSource) => boolean = () => true): Promise<boolean> {
   const limits = limitsFor(deps);
   state.assessments ??= {};
   const sources = state.found ?? [];
-  let pending = sources.map((source, index) => ({ id: sourceId(index), source })).filter((item) => !state.assessments![item.source.key]);
+  let pending = sources.map((source, index) => ({ id: sourceId(index), source })).filter((item) => !state.assessments![item.source.key] && only(item.source));
   // Two batches at once: assessment is the slowest model work, and batches are independent.
   const ASSESS_CONCURRENCY = 2;
   while (pending.length > 0) {
@@ -1327,6 +1403,7 @@ async function assessStep(deps: OpportunityDeps, context: Context, state: Opport
       }
     }
     pending = pending.filter((item) => !state.assessments![item.source.key]);
+    await publishProvisional(deps, context, state);
     if (budgetOut) {
       addLimitation(state, "The model budget ran out before every selected source was assessed.");
       for (const item of pending) state.assessments[item.source.key] = { skipped: true };
@@ -1378,6 +1455,72 @@ async function enrichPeople(deps: OpportunityDeps, context: Context, state: Oppo
   }
   void context;
   return true;
+}
+
+/** Companies whose team page is read for named decision-makers. */
+const DECISION_MAKER_LOOKUPS = 3;
+
+/**
+ * For the strongest qualified companies with no named person yet, reads the
+ * team, about or leadership page their own site links to and asks the model
+ * who it names. Every name, role and quote is checked against that page's
+ * text; nothing is guessed. A company with no verifiable person keeps its
+ * suggested role. Spends from the same read and model budgets as the rest.
+ */
+async function findDecisionMakers(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<void> {
+  const limits = limitsFor(deps);
+  const now = (deps.clock ?? Date.now)();
+  const qualifyContext = { brief: context.brief, strategy: state.strategy as ResearchStrategy, competitors: state.competitors ?? [], now, recencyDays: limits.recencyDays, retrievedAt: new Date(now).toISOString() };
+  const bySource = new Map<Opportunity, FoundSource>();
+  for (const source of assessedSources(state)) {
+    const raw = state.assessments?.[source.key];
+    if (!source.meta.teamPage || source.meta.teamPeople || !raw || typeof raw !== "object" || !("relation" in raw) || raw.relation !== "customer_company") continue;
+    const outcome = qualify(source, raw as RawAssessment, qualifyContext);
+    if ("rejected" in outcome || !outcome.opportunity.prospect?.website || outcome.opportunity.prospect.people.length > 0) continue;
+    bySource.set(outcome.opportunity, source);
+  }
+  // The same order the founder sees: strongest first, one per company.
+  const { ranked } = rankOpportunities([...bySource.keys()], limits.maxOpportunities);
+  const seen = new Set<string>();
+  const targets = ranked.flatMap((item) => {
+    const source = bySource.get(item);
+    if (!source || seen.has(source.meta.teamPage!)) return [];
+    seen.add(source.meta.teamPage!);
+    return [source];
+  }).slice(0, DECISION_MAKER_LOOKUPS);
+  if (targets.length === 0 || timeLeft(deps) < ASSESS_RESERVE_MS) return;
+  const pages: Array<{ source: FoundSource; url: string; content: string }> = [];
+  await Promise.all(targets.map(async (source) => {
+    try {
+      const outcome = await readAfterThrottle(deps, context, state, source.meta.teamPage!, "prospect");
+      if (!outcome || !("page" in outcome)) return;
+      if (registrableDomain(new URL(outcome.page.url).hostname) !== source.meta.pageDomain || looksAddressedToAi(outcome.page.content)) return;
+      pages.push({ source, url: outcome.page.url, content: outcome.page.content });
+    } catch {
+      // A team page that can't be read leaves the company with its suggested role.
+    }
+  }));
+  if (pages.length === 0) {
+    addLimitation(state, "Team pages of the top companies couldn't be read, so no named decision-makers were added.");
+    return;
+  }
+  if (!canSpend(state.usage!, limits, "llm") || timeLeft(deps) < RESERVE_MS) return;
+  try {
+    const found = await callModel<z.infer<typeof teamPeopleSchema>>(deps, context, state, {
+      schema: teamPeopleSchema,
+      name: "team_people",
+      messages: teamPeopleMessages(state.strategy as ResearchStrategy, pages.map((page, index) => ({ id: `T${index + 1}`, organisation: page.source.meta.siteName ?? page.source.title ?? "", url: page.url, content: page.content }))),
+      maxOutputTokens: 1_500,
+      temperature: 0,
+      timeoutMs: 30_000,
+    });
+    for (const [index, page] of pages.entries()) {
+      const people = verifyTeamPeople(found.people.filter((person) => person.pageId.trim().toUpperCase() === `T${index + 1}`), page);
+      page.source.meta.teamPeople = people;
+    }
+  } catch (error) {
+    if (toAppError(error).code !== "budget_exceeded") addLimitation(state, "Named decision-makers couldn't be extracted from team pages this time.");
+  }
 }
 
 /* ---------------------------------- finalise ------------------------------ */
@@ -1485,13 +1628,14 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
  * ------------------------------------------------------------------------- */
 
 export const PHASE_LABELS = {
-  strategy: "Working out who buys this and where to look",
+  // The same words as the research progress list (RESEARCH_STAGES), so every view agrees.
+  strategy: "Understanding your product and who buys it",
   competitors: "Checking competitors and their pricing",
-  plan: "Planning searches for customers, demand and channels",
-  search: "Searching",
-  triage: "Screening what the searches found",
-  read: "Reading sources",
-  assess: "Verifying and qualifying findings",
+  plan: "Discovering relevant sources",
+  search: "Discovering relevant sources",
+  triage: "Reading and verifying sources",
+  read: "Reading and verifying sources",
+  assess: "Reading and verifying sources",
   market: "Preparing recommendations",
   done: "Complete",
 } as const;
@@ -1504,7 +1648,16 @@ export type OpportunityView = {
   progress: { competitors: number; queriesPlanned: number; queriesRun: number; sourcesFound: number; sourcesToRead: number; sourcesRead: number; sourcesAssessed: number; sourcesSelected: number };
   result: OpportunityResearch | null;
   /** What earlier steps already verified, while the run continues. Null once complete. */
-  live: { strategy: ResearchStrategy | null; developerAudience: boolean; competitors: Competitor[]; substitutes: string[] } | null;
+  live: {
+    strategy: ResearchStrategy | null;
+    developerAudience: boolean;
+    competitors: Competitor[];
+    substitutes: string[];
+    /** Findings that already passed every rule while the run continues (the final result may add, re-rank or merge). */
+    findings: Opportunity[];
+    /** Verified first-hand problem reports so far: pain evidence, not demand. */
+    pain: PainEvidence[];
+  } | null;
   /** A worker holds the run right now. */
   working: boolean;
   error: { code: string; title: string; message: string; retryable: boolean } | null;
@@ -1532,7 +1685,17 @@ export function toOpportunityView(run: ResearchRun): OpportunityView {
       sourcesAssessed: Object.keys(state.assessments ?? {}).length,
     },
     result: result?.success ? result.data : null,
-    live: run.status === "completed" ? null : { strategy: state.strategy ?? null, developerAudience: state.developerAudience ?? false, competitors: state.competitors ?? [], substitutes: state.substitutes ?? [] },
+    live: run.status === "completed" ? null : {
+      strategy: state.strategy ?? null,
+      developerAudience: state.developerAudience ?? false,
+      competitors: state.competitors ?? [],
+      substitutes: state.substitutes ?? [],
+      findings: (state.provisional?.opportunities ?? []).flatMap((item) => {
+        const parsed = opportunitySchema.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
+      }),
+      pain: (state.provisional?.pain ?? []) as PainEvidence[],
+    },
     working: Boolean(run.leaseExpiresAt && Date.parse(run.leaseExpiresAt) > Date.now()),
     error: run.error
       ? { code: run.error.code, title: ERROR_CATALOG[run.error.code]?.title ?? "Research didn't finish", message: run.error.message, retryable: run.error.retryable }

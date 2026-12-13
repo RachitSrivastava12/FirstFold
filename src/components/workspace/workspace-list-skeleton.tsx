@@ -15,11 +15,16 @@ export function WorkspaceListSkeleton() {
       </div>
       <ul aria-hidden="true" className="grid gap-4 sm:grid-cols-2">
         {[0, 1].map((key) => (
-          <li key={key} className="space-y-3 rounded-2xl border border-sand-deep bg-white p-5 shadow-tile">
-            <div className={`h-6 w-40 rounded-lg bg-sand ${pulse}`} />
-            <div className={`h-4 w-3/4 rounded-full bg-sand/70 ${pulse}`} />
-            <div className={`h-4 w-1/2 rounded-full bg-sand/70 ${pulse}`} />
-            <div className={`mt-4 h-10 w-36 rounded-full bg-sand ${pulse}`} />
+          <li key={key} className="rounded-2xl border border-sand-deep bg-white p-5 shadow-tile">
+            <div className="flex items-start gap-3">
+              <div className={`size-10 shrink-0 rounded-xl bg-sand ${pulse}`} />
+              <div className="flex-1 space-y-2">
+                <div className={`h-6 w-40 max-w-full rounded-lg bg-sand ${pulse}`} />
+                <div className={`h-3 w-32 rounded-full bg-sand/70 ${pulse}`} />
+              </div>
+            </div>
+            <div className={`mt-5 h-4 w-48 max-w-full rounded-full bg-sand/70 ${pulse}`} />
+            <div className={`mt-5 h-5 w-32 rounded-full bg-sand ${pulse}`} />
           </li>
         ))}
       </ul>

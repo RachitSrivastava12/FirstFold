@@ -468,6 +468,24 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     return data === true;
   }
 
+  async checkpointResearch(analysisId: string, kind: ResearchKind, token: string, state: Record<string, unknown>) {
+    // Same guard as save_research_step: only the current, unexpired lease holder writes.
+    const { data, error } = await this.db
+      .from("research_runs")
+      .update({ state, updated_at: new Date().toISOString() })
+      .eq("analysis_id", analysisId)
+      .eq("kind", kind)
+      .eq("status", "running")
+      .eq("lease_token", token)
+      .gt("lease_expires_at", new Date().toISOString())
+      .select("analysis_id");
+    if (error) {
+      console.error("[store] research checkpoint failed", error.code);
+      return false;
+    }
+    return (data?.length ?? 0) > 0;
+  }
+
   async getCached(key: string): Promise<unknown | null> {
     const { data, error } = await this.db
       .from("research_cache")

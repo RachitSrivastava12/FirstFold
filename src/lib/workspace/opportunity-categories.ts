@@ -62,7 +62,7 @@ export const RESEARCH_STAGES = [
   { id: "understand", label: "Understanding your product and who buys it", phases: ["strategy"] },
   { id: "competitors", label: "Checking competitors and their pricing", phases: ["competitors"] },
   { id: "discover", label: "Discovering relevant sources", phases: ["plan", "search"] },
-  { id: "verify", label: "Reading and verifying opportunities", phases: ["triage", "read", "assess"] },
+  { id: "verify", label: "Reading and verifying sources", phases: ["triage", "read", "assess"] },
   { id: "recommend", label: "Preparing recommendations", phases: ["market"] },
 ] as const;
 

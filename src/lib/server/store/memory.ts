@@ -255,6 +255,14 @@ export class MemoryAnalysisStore implements AnalysisStore {
     return true;
   }
 
+  async checkpointResearch(analysisId: string, kind: ResearchKind, token: string, state: Record<string, unknown>) {
+    const run = this.entry(analysisId).research.get(kind);
+    if (!run || run.status !== "running" || run.leaseToken !== token || !run.leaseExpiresAt || new Date(run.leaseExpiresAt).getTime() <= this.now().getTime()) return false;
+    run.state = structuredClone(state);
+    run.updatedAt = this.now().toISOString();
+    return true;
+  }
+
   async getCached(key: string) {
     const hit = this.cache.get(key);
     if (!hit || hit.expiresAt <= this.now().getTime()) return null;

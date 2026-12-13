@@ -122,6 +122,12 @@ export interface AnalysisStore {
   claimResearch(analysisId: string, kind: ResearchKind, leaseSeconds: number, maxAttempts: number): Promise<string | null>;
   /** Saves a step outcome if `token` still holds the lease. */
   saveResearch(analysisId: string, kind: ResearchKind, token: string, update: ResearchUpdate): Promise<boolean>;
+  /**
+   * Saves a running step's state mid-step, so verified findings can be shown
+   * before the step ends. Only while `token` holds an unexpired lease; the
+   * lease, step and status are left unchanged. False when the lease is gone.
+   */
+  checkpointResearch?(analysisId: string, kind: ResearchKind, token: string, state: Record<string, unknown>): Promise<boolean>;
 
   /** Shared cache of public web data. Never owner data. */
   getCached(key: string): Promise<unknown | null>;

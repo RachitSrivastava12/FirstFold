@@ -30,7 +30,7 @@ function useNow(active: boolean): number {
 const STATUS_TEXT = {
   pending: "Waiting",
   running: "In progress",
-  completed: "Done",
+  completed: "Complete",
   failed: "Didn't finish",
   unavailable: "Not yet available",
 } as const;

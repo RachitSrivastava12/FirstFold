@@ -72,6 +72,8 @@ TRACK demand — find PEOPLE ASKING for a solution right now.
 - explicit_evaluation: "looking for a tool to …", "any recommendations for …", "what do you use for …".
 - alternative_seeking: "alternative to <known competitor>", on Hacker News or exa only (web search returns unreadable redirect links for this phrasing). competitor_dissatisfaction: a complaint about <known competitor>; name only competitors listed.
 - Search the underlying problem in the words of someone hitting it ("agent keeps calling the wrong tool", "tool schemas use too much context"), not the product category: forum threads and first-person write-ups of the problem are pain evidence even when nobody asks for a product.
+- Spread the demand queries over different situations, not one phrasing repeated: (1) a manual workflow ("I tag every link by hand in a spreadsheet"), (2) switching ("we moved off <competitor> because"), (3) pricing ("<competitor> price increase", "too expensive for a few links"), (4) a missing feature ("doesn't support custom domains on the free plan"), (5) implementation trouble ("can't get click tracking working with"). Use the words people use, including other names for the same thing (link shortener, short links, branded links, redirect links), not the product's own terms.
+- Never search "<competitor> alternative" on web search, and avoid it on Hacker News: it mostly finds launch posts by other vendors.
 - technical_requirement / explicit_evaluation on GitHub: only for developer products; issue titles where a project is choosing or integrating a provider of this kind ("choose email provider").
 - Hacker News: 2 to 5 keywords that would appear in such a comment.
 
@@ -145,9 +147,11 @@ export function competitorTemplates(competitors: Competitor[], policy: SourcePol
   return competitors
     .filter((item) => item.kind === "direct" || item.basis === "founder")
     .slice(0, 2)
-    .flatMap((item): PlannedQuery[] => [
+    .flatMap((item, index): PlannedQuery[] => [
       ...(policy.hackernews.tracks.includes("demand")
-        ? [{ track: "demand" as const, angle: "alternative_seeking" as const, provider: "hackernews" as const, query: `${item.name} alternative`, segment: null, rationale: `People asking for an alternative to ${item.name}.` }]
+        // "<X> alternative" on Hacker News mostly finds other vendors' launch posts (both 2026-12-13
+        // benchmarks); first-person switching and pricing complaints find the people instead.
+        ? [{ track: "demand" as const, angle: index === 0 ? "alternative_seeking" as const : "competitor_dissatisfaction" as const, provider: "hackernews" as const, query: index === 0 ? `switched from ${item.name}` : `${item.name} too expensive`, segment: null, rationale: index === 0 ? `People who moved off ${item.name}, in their own words.` : `People complaining about ${item.name}'s price.` }]
         : []),
       ...(webTemplate ? [{ track: "demand" as const, angle: "alternative_seeking" as const, provider: "firecrawl_web" as const, query: `looking for an alternative to ${item.name}`, segment: null, rationale: `Posts asking how to replace ${item.name}.` }] : []),
     ]);

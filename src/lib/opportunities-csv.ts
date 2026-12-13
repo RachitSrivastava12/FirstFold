@@ -20,7 +20,7 @@ export function opportunitiesCsv(items: Opportunity[]): string {
       item.prospect?.description ?? "",
       item.prospect?.website ?? "",
       (item.prospect?.profiles ?? []).map((profile) => profile.url).join(" "),
-      (item.prospect?.people ?? []).map((person) => (person.role ? `${person.name} (${person.role})` : person.name)).join("; "),
+      (item.prospect?.people ?? []).map((person) => `${person.role ? `${person.name} (${person.role})` : person.name} <${person.sourceUrl}>`).join("; ") || (item.account?.decisionMakerRole ? `None named; approach: ${item.account.decisionMakerRole}` : ""),
       item.relationship,
       item.summary,
       item.evidence[0].excerpt,

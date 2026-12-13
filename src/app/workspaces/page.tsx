@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { ArrowUpRight, Lock, Plus } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { WorkspaceListSkeleton } from "@/components/workspace/workspace-list-skeleton";
+import { SiteIcon } from "@/components/workspace/site-icon";
 import { SignOutButton } from "@/components/auth/account-actions";
 import { requireAccountOwner, isSignedIn } from "@/lib/server/http";
 import { entitlement, listWorkspaces, workspaceLimit } from "@/lib/server/product-store";
@@ -74,24 +75,30 @@ async function Workspaces({ searchParams }: Pick<PageProps<"/workspaces">, "sear
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2">
           {workspaces.map((item) => (
-            <li key={item.id} className="flex flex-col justify-between rounded-2xl border border-sand-deep bg-white p-5 shadow-tile">
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="font-display text-xl font-bold break-all">{item.domain}</h2>
-                  {!item.active && item.live && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sand px-2.5 py-1 text-xs font-bold"><Lock aria-hidden="true" className="size-3" />Locked</span>}
-                  {!item.live && <span className="shrink-0 rounded-full bg-sand px-2.5 py-1 text-xs font-bold">Review failed</span>}
+            <li key={item.id} className="group relative flex flex-col rounded-2xl border border-sand-deep bg-white p-5 shadow-tile transition-[border-color,transform] duration-200 focus-within:border-ink/40 hover:-translate-y-0.5 hover:border-ink/30 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+              <div className="flex items-start gap-3">
+                <SiteIcon domain={item.domain} name={item.domain} className="size-10 text-lg" />
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-xl leading-tight font-bold break-all">
+                    {item.latestAnalysisId ? (
+                      <Link href={`/analyse/${item.latestAnalysisId}/overview`} className="outline-none after:absolute after:inset-0 after:rounded-2xl">
+                        {item.domain}
+                      </Link>
+                    ) : item.domain}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted">Created {formatDate(item.createdAt) ?? "recently"} · {item.analysesCount} {item.analysesCount === 1 ? "review" : "reviews"}</p>
                 </div>
-                <p className="mt-1 text-sm text-muted">
-                  Created {formatDate(item.createdAt) ?? "recently"} · {item.analysesCount} {item.analysesCount === 1 ? "review" : "reviews"}
-                </p>
-                <p className="mt-2 text-sm">
-                  {item.includedRunUsed ? `Research ${item.lastResearchAt ? `last run ${formatDate(item.lastResearchAt)}` : "used"}` : "Included research run not used yet"}
-                </p>
+                {!item.active && item.live && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sand px-2.5 py-1 text-xs font-bold"><Lock aria-hidden="true" className="size-3" />Locked</span>}
+                {!item.live && <span className="shrink-0 rounded-full bg-sand px-2.5 py-1 text-xs font-bold">Review failed</span>}
               </div>
+              <p className="mt-4 flex items-center gap-2 text-sm">
+                <span aria-hidden="true" className={item.includedRunUsed ? "size-2 rounded-full bg-leaf" : "size-2 rounded-full bg-sun"} />
+                {item.includedRunUsed ? (item.lastResearchAt ? `Researched ${formatDate(item.lastResearchAt)}` : "Research started") : "Included research ready to run"}
+              </p>
               {item.latestAnalysisId && (
-                <Link href={`/analyse/${item.latestAnalysisId}/overview`} className="mt-3 inline-flex min-h-10 items-center gap-1 text-sm font-bold underline decoration-sun decoration-2 underline-offset-4">
-                  Open workspace <ArrowUpRight aria-hidden="true" className="size-4" />
-                </Link>
+                <span aria-hidden="true" className="mt-4 inline-flex items-center gap-1 text-sm font-bold underline decoration-sun decoration-2 underline-offset-4 group-hover:decoration-ink">
+                  Open workspace <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                </span>
               )}
             </li>
           ))}

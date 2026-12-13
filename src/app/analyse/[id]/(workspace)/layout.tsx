@@ -2,7 +2,9 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AnalysisUnavailable } from "@/components/analysis/analysis-states";
-import { WorkspaceShell } from "@/components/workspace/workspace-shell";
+import { WorkspaceShell, type OtherWorkspace } from "@/components/workspace/workspace-shell";
+import { isSignedIn, requireAccountOwner } from "@/lib/server/http";
+import { listWorkspaces } from "@/lib/server/product-store";
 import { WorkspaceSkeleton } from "@/components/workspace/workspace-skeletons";
 import { loadWorkspace } from "@/lib/server/workspace";
 import { progressHref, workspaceGate } from "@/lib/workspace/sections";
@@ -29,5 +31,21 @@ async function WorkspaceFrame({ params, children }: { params: Promise<{ id: stri
   const load = await loadWorkspace(id);
   if (load.kind !== "ok") return <AnalysisUnavailable code={load.code} />;
   if (workspaceGate(load.snapshot) !== "open") redirect(progressHref(id));
-  return <WorkspaceShell snapshot={load.snapshot}>{children}</WorkspaceShell>;
+  return <WorkspaceShell snapshot={load.snapshot} others={await otherWorkspaces(load.snapshot.domain)}>{children}</WorkspaceShell>;
+}
+
+/** The signed-in owner's other workspaces, for the selector. Null when signed out (the selector is hidden). */
+async function otherWorkspaces(currentDomain: string): Promise<OtherWorkspace[] | null> {
+  try {
+    if (!(await isSignedIn())) return null;
+    const owner = await requireAccountOwner();
+    const workspaces = await listWorkspaces(owner);
+    return workspaces
+      .filter((item) => item.live && item.latestAnalysisId && item.domain !== currentDomain)
+      .slice(0, 6)
+      .map((item) => ({ domain: item.domain, href: `/analyse/${item.latestAnalysisId}/overview`, locked: !item.active }));
+  } catch {
+    // The selector is a convenience: a failed lookup never blocks the workspace.
+    return null;
+  }
 }

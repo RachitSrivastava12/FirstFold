@@ -55,6 +55,8 @@ export type EvalWorld = {
   /** Exa results keyed by the query text (optional provider). */
   exa?: Record<string, Array<{ url: string; title: string; publishedDate?: string }>>;
   pages: Record<string, ScrapedPage | "error">;
+  /** What the model says each team page names (people are still verified against the page). */
+  teamPeople?: Record<string, Array<{ name: string; role: string; quote: string }>>;
   /** Triage role per URL (default: fits_track). */
   triage: Record<string, (typeof TRIAGE_ROLES)[number]>;
   /** The scripted model's assessment per URL. */
@@ -70,6 +72,9 @@ export type EvalWorld = {
  * ------------------------------------------------------------------------- */
 
 const BLANK: Omit<RawAssessment, "sourceId"> = {
+  evidenceKind: "unknown",
+  orgType: "unknown",
+  jobPostedFor: "unknown",
   relation: "other",
   quote: "",
   problem: "",
@@ -253,7 +258,7 @@ const linkwell: EvalWorld = {
     ],
   },
   hn: {
-    "Shortbird alternative": [
+    "switched from Shortbird": [
       hnComment(9101, "mara_k", 5, "We're looking for an alternative to Shortbird for our agency. We pay $200/mo and still can't share UTM templates across the team or give each client its own branded domain. Any recommendations?", "Ask HN: Link management for agencies?"),
       hnComment(9111, "mara_k", 2, "Also, Shortbird's dashboard is slow when you have many links across clients.", "Ask HN: Link management for agencies?"),
       hnComment(9103, "tomas_r", 6, "Shortbird kept flagging our campaign links as spam for a month. Update: we moved to another provider and the problem is solved.", "Ask HN: Link management for agencies?"),
@@ -738,7 +743,7 @@ const mailforge: EvalWorld = {
     ],
   },
   hn: {
-    "Postmarq alternative": [hnComment(9203, "nadia", 2, "Postmarq raised prices again and we already pay $300/mo. Looking for an alternative with solid webhooks and a REST API.", "Postmarq pricing change")],
+    "switched from Postmarq": [hnComment(9203, "nadia", 2, "Postmarq raised prices again and we already pay $300/mo. Looking for an alternative with solid webhooks and a REST API.", "Postmarq pricing change")],
     "transactional email provider": [
       hnComment(9201, "sam_dev", 3, "What do you all use for transactional email? SES deliverability has been painful and we need bounce webhooks we can trust.", "Ask HN: Email infrastructure in 2026"),
       hnComment(9202, "regulated_rob", 6, "We need on-prem email sending for compliance; we can't use any SaaS.", "Ask HN: Email infrastructure in 2026"),

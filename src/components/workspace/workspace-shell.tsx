@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { Database, Plus } from "lucide-react";
+import { ChevronsUpDown, Database, Plus } from "lucide-react";
 import { Logo, LogoMark } from "@/components/brand/logo";
 import { ResearchPulse } from "@/components/workspace/research-pulse";
 import { SiteIcon } from "@/components/workspace/site-icon";
@@ -14,7 +14,10 @@ import { displayName } from "@/lib/workspace/sections";
  * top bar plus bottom tabs below that. Purely presentational: the data comes
  * from one owner-checked read in the layout.
  */
-export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnapshot; children: ReactNode }) {
+/** Another workspace of the same signed-in owner, for the selector. */
+export type OtherWorkspace = { domain: string; href: string; locked: boolean };
+
+export function WorkspaceShell({ snapshot, others = null, children }: { snapshot: AnalysisSnapshot; others?: OtherWorkspace[] | null; children: ReactNode }) {
   const name = displayName(snapshot);
   const analysed = formatDate(snapshot.completedAt ?? snapshot.createdAt);
 
@@ -37,14 +40,48 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
           </Link>
         </div>
 
-        <div className="mx-3 mb-4 flex items-center gap-3 rounded-2xl px-2.5 py-2">
-          <SiteIcon domain={snapshot.domain} name={name} className="size-10 text-lg" />
-          <div className="min-w-0">
-            <p className="truncate font-display text-[1.05rem] leading-tight font-bold tracking-tight">{name}</p>
-            <p className="truncate font-mono text-xs text-muted">{snapshot.domain}</p>
-            <Link href="/workspaces" className="text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Switch workspace</Link>
+        {others === null ? (
+          <div className="mx-3 mb-4 flex items-center gap-3 rounded-2xl px-2.5 py-2">
+            <SiteIcon domain={snapshot.domain} name={name} className="size-10 text-lg" />
+            <div className="min-w-0">
+              <p className="truncate font-display text-[1.05rem] leading-tight font-bold tracking-tight">{name}</p>
+              <p className="truncate font-mono text-xs text-muted">{snapshot.domain}</p>
+            </div>
           </div>
-        </div>
+        ) : (
+          <details className="group relative mx-3 mb-4">
+            <summary className="flex cursor-pointer list-none items-center gap-3 rounded-2xl border border-transparent px-2.5 py-2 transition-colors hover:border-sand-deep hover:bg-white group-open:border-sand-deep group-open:bg-white [&::-webkit-details-marker]:hidden">
+              <SiteIcon domain={snapshot.domain} name={name} className="size-10 text-lg" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-display text-[1.05rem] leading-tight font-bold tracking-tight">{name}</span>
+                <span className="block truncate font-mono text-xs text-muted">{snapshot.domain}</span>
+              </span>
+              <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted" />
+              <span className="sr-only">Switch workspace</span>
+            </summary>
+            <div className="absolute inset-x-0 top-full z-30 mt-1 rounded-2xl border border-sand-deep bg-white p-2 shadow-lift">
+              <p className="px-2 pt-1 pb-1.5 font-mono text-[0.6875rem] tracking-wider text-scribble uppercase">Your workspaces</p>
+              {others.length === 0 ? (
+                <p className="px-2 pb-2 text-xs text-muted">This is your only workspace.</p>
+              ) : (
+                <ul>
+                  {others.map((item) => (
+                    <li key={item.href}>
+                      <Link href={item.href} className="flex min-h-10 items-center gap-2 rounded-xl px-2 text-sm hover:bg-sand/60">
+                        <SiteIcon domain={item.domain} name={item.domain} className="size-6 text-xs" />
+                        <span className="min-w-0 flex-1 truncate">{item.domain}</span>
+                        {item.locked && <span className="text-xs text-muted">Locked</span>}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-1 border-t border-sand-deep pt-1">
+                <Link href="/workspaces" className="flex min-h-10 items-center rounded-xl px-2 text-sm font-semibold hover:bg-sand/60">All workspaces</Link>
+              </div>
+            </div>
+          </details>
+        )}
 
         <SidebarNav analysisId={snapshot.id} />
 
@@ -84,7 +121,7 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
                 {name !== snapshot.domain ? <span className="text-muted"> · {snapshot.domain}</span> : null}
               </p>
             </div>
-            <Link href="/workspaces" className="inline-flex min-h-10 shrink-0 items-center text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Workspaces</Link>
+            <Link href="/workspaces" className="inline-flex min-h-10 shrink-0 items-center text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Switch</Link>
             <Link
               href={`/new?from=${encodeURIComponent(`/analyse/${snapshot.id}`)}`}
               aria-label="Analyse another website"

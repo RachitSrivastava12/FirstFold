@@ -139,6 +139,8 @@ export async function scrapePage(options: ScrapeOptions, deps: FirecrawlDeps = {
   };
 }
 
+const HARD_DEADLINE_GRACE_MS = 2_000;
+
 /** One authenticated POST with timeout and failure classification. Never logs the key. */
 async function firecrawlPost<T extends { success?: boolean; error?: string; code?: string }>(
   path: "scrape" | "map" | "search",
@@ -147,30 +149,50 @@ async function firecrawlPost<T extends { success?: boolean; error?: string; code
   signal: AbortSignal | undefined,
   { apiKey, fetchImpl }: { apiKey: string; fetchImpl: typeof fetch },
 ): Promise<T> {
-  const signals = [AbortSignal.timeout(timeoutMs)];
+  const controller = new AbortController();
+  const signals = [AbortSignal.timeout(timeoutMs), controller.signal];
   if (signal) signals.push(signal);
 
+  // A hard deadline over the whole exchange (connect, headers and body). The abort
+  // signal alone once let a scrape hang for 207 s in a live benchmark (2026-12-13):
+  // this settles the call even if the transport ignores the abort.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hardDeadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new AppError("unreachable", `Firecrawl ${path} request exceeded ${timeoutMs + HARD_DEADLINE_GRACE_MS} ms`));
+    }, timeoutMs + HARD_DEADLINE_GRACE_MS);
+  });
+  const exchange = async (): Promise<{ response: Response; json: T | null }> => {
+    let response: Response;
+    try {
+      response = await fetchImpl(`${BASE}/${path}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.any(signals),
+        cache: "no-store",
+      });
+    } catch (error) {
+      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      throw new AppError(timedOut ? "unreachable" : "extraction_failed", `Firecrawl ${path} request failed: ${String(error)}`, {
+        cause: error,
+      });
+    }
+    let json: T | null = null;
+    try {
+      json = (await response.json()) as T;
+    } catch {
+      json = null;
+    }
+    return { response, json };
+  };
   let response: Response;
+  let json: T | null;
   try {
-    response = await fetchImpl(`${BASE}/${path}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.any(signals),
-      cache: "no-store",
-    });
-  } catch (error) {
-    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-    throw new AppError(timedOut ? "unreachable" : "extraction_failed", `Firecrawl ${path} request failed: ${String(error)}`, {
-      cause: error,
-    });
-  }
-
-  let json: T | null = null;
-  try {
-    json = (await response.json()) as T;
-  } catch {
-    json = null;
+    ({ response, json } = await Promise.race([exchange(), hardDeadline]));
+  } finally {
+    clearTimeout(timer);
   }
   if (!response.ok || !json?.success) {
     throw classifyFailure(response.status, json, response.headers.get("retry-after"));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OpportunityResearch } from "@/lib/intelligence/opportunities";
-import { freeSelection, restrictedCounts, visibleOpportunityResult } from "@/lib/server/opportunity-access";
+import { freeSelection, restrictedCounts, visibleOpportunityResult, visibleOpportunityView } from "@/lib/server/opportunity-access";
 
 const opportunity = (id: string, track: "customers" | "demand" | "distribution") => ({ id, track, evidence: [{ url: `https://example.com/${id}` }], account: { contactRoute: { value: "published route" } }, messageDraft: `draft ${id}` });
 
@@ -52,5 +52,25 @@ describe("Explorer projection", () => {
   it("gives Founder Pass everything", () => {
     expect(visibleOpportunityResult(research, true)).toBe(research);
     expect(restrictedCounts(research, true).opportunities).toBe(0);
+  });
+});
+
+describe("results shown while research runs", () => {
+  const view = (findings: OpportunityResearch["opportunities"]) => ({
+    status: "running", phase: "read", startedAt: "", updatedAt: "", working: true, error: null, result: null,
+    progress: { competitors: 0, queriesPlanned: 0, queriesRun: 0, sourcesFound: 0, sourcesToRead: 0, sourcesRead: 0, sourcesAssessed: 0, sourcesSelected: 0 },
+    live: { strategy: null, developerAudience: false, competitors: research.competitors, substitutes: [], findings, pain: [{ key: "a", url: "https://p.example/1", title: null, author: null, publishedAt: null, excerpt: "one" }, { key: "b", url: "https://p.example/2", title: null, author: null, publishedAt: null, excerpt: "two" }] },
+  }) as unknown as Parameters<typeof visibleOpportunityView>[0];
+
+  it("applies the Explorer preview to live findings, pain and competitor details", () => {
+    const free = visibleOpportunityView(view(research.opportunities), false)!;
+    expect(free.live!.findings.map((item) => item.id)).toEqual(["c1", "d1", "x1"]);
+    expect(free.live!.pain).toHaveLength(1);
+    expect(JSON.stringify(free)).not.toContain("1% per trade");
+    expect(JSON.stringify(free)).not.toContain("draft c2");
+  });
+
+  it("shows Founder Pass everything", () => {
+    expect(visibleOpportunityView(view(research.opportunities), true)!.live!.findings).toHaveLength(5);
   });
 });

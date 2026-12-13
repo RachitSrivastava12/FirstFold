@@ -31,6 +31,8 @@ export type WorldOptions = {
   exa?: boolean;
   /** Exa responds with this HTTP status instead of results. */
   exaStatus?: number;
+  /** Destinations for opaque search redirects (google.com/goto links). */
+  redirects?: Record<string, string>;
   /** The first read of each of these URLs is rate limited (429) by Firecrawl. */
   throttleOnce?: string[];
 };
@@ -76,6 +78,10 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
       data = { profiles: ids.map(([, id]) => ({ id, audience: "", capabilities: [], pricingModel: "not_published", pricingSummary: "", pricingQuote: "", sharedCapabilityIds: [] })) };
     } else if (request.name === "market_synthesis") {
       data = { painPoints: [], gaps: [], experiments: [] };
+    } else if (request.name === "team_people") {
+      // Scripted per page URL; the pipeline still verifies every name against the page.
+      const ids = [...user.matchAll(/<page id="(T\d+)"[^>]*?url="([^"]+)"/g)];
+      data = { people: ids.flatMap(([, id, url]) => (fixture.teamPeople?.[url] ?? []).map((person) => ({ ...person, pageId: id }))) };
     } else throw new Error(`unscripted model call ${request.name}`);
     return { data: request.schema.parse(data), usage };
   };
@@ -127,6 +133,8 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
     llm: llm as OpportunityDeps["llm"],
     fetch: fetchImpl,
     searchWeb: searchWeb as OpportunityDeps["searchWeb"],
+    // Never touches the network: opaque links resolve only when the world scripts a destination.
+    resolveRedirect: async (url: string) => options.redirects?.[url] ?? null,
     scrape,
     // The only "private" host in the fixture world.
     assertSafeUrl: async (url) => {

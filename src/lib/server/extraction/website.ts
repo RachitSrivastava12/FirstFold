@@ -203,9 +203,13 @@ export async function extractWebsite(website: WebsiteUrl, deps: ExtractionDeps =
       firecrawl,
     );
   } catch (error) {
-    // One retry for transient provider errors, without the extras that could have caused it.
-    if (!(error instanceof AppError) || error.code !== "extraction_failed") throw error;
-    homepage = await scrape({ url: website.url, fullPage: true, screenshot: false, timeoutMs: HOMEPAGE_TIMEOUT_MS }, firecrawl);
+    // One retry for transient provider errors or a timeout, without the extras that could
+    // have caused it (screenshot, script), and only within the request's own deadline.
+    if (!(error instanceof AppError) || (error.code !== "extraction_failed" && error.code !== "unreachable")) throw error;
+    const left = deadline - clock() - 5_000;
+    // The request itself may take its timeout plus ~10 s of provider and transport grace.
+    if (left < 20_000) throw error;
+    homepage = await scrape({ url: website.url, fullPage: true, screenshot: false, timeoutMs: Math.min(HOMEPAGE_TIMEOUT_MS, left - 10_000) }, firecrawl);
   }
 
   await assertUsableHomepage(homepage, deps.lookup);

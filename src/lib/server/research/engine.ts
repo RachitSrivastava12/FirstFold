@@ -36,7 +36,8 @@ export type LeasedStepOptions<S> = {
   parseState: (raw: unknown) => S;
   /** State to persist when the run completes (drop working data). */
   finalState?: (state: S) => S;
-  runStep: (step: ResearchStep, state: S, run: ResearchRun) => Promise<StepOutcome<S>>;
+  /** `checkpoint` saves the state mid-step while the lease holds (best effort; never throws). */
+  runStep: (step: ResearchStep, state: S, run: ResearchRun, checkpoint: (state: S) => Promise<void>) => Promise<StepOutcome<S>>;
   log?: (message: string, details: Record<string, unknown>) => void;
 };
 
@@ -60,7 +61,15 @@ export async function advanceLeasedRun<S extends Record<string, unknown>>(option
   let outcome: StepOutcome<S>;
   try {
     state = options.parseState(run.state);
-    outcome = await options.runStep(run.step, state, run);
+    const checkpoint = async (current: S) => {
+      if (!store.checkpointResearch) return;
+      try {
+        await store.checkpointResearch(analysisId, kind, token, current);
+      } catch (error) {
+        log("checkpoint failed", { analysisId, step: run.step, code: toAppError(error).code });
+      }
+    };
+    outcome = await options.runStep(run.step, state, run, checkpoint);
   } catch (error) {
     const appError = toAppError(error);
     log("step failed", { analysisId, step: run.step, attempt: run.stepAttempts, code: appError.code, detail: appError.detail });

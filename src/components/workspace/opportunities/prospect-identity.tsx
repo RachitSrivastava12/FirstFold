@@ -78,15 +78,21 @@ export function ProspectDetails({ item }: { item: Opportunity }) {
       {prospect.people.length > 0 && (
         <div className="mt-3">
           <p className="text-xs font-semibold">Named on their own site</p>
-          <ul className="mt-1 space-y-1">
+          <ul className="mt-1 space-y-2">
             {prospect.people.map((person) => (
               <li key={person.name} className="text-sm">
-                {person.name}{person.role ? `, ${person.role}` : ""}{" "}
-                <a href={person.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-muted underline underline-offset-2">source</a>
+                <span className="font-semibold">{person.name}</span>{person.role ? `, ${person.role}` : ""}{" "}
+                <a href={person.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="text-xs text-muted underline underline-offset-2">source<span className="sr-only"> for {person.name}</span></a>
+                {person.relevance && <span className="block text-xs text-muted">{person.relevance}</span>}
+                <span className="block text-xs text-muted italic">“{person.quote}”</span>
               </li>
             ))}
           </ul>
+          <p className="mt-1 text-xs text-muted">Named publicly by the organisation. This says nothing about whether they want the product.</p>
         </div>
+      )}
+      {prospect.people.length === 0 && item.account?.decisionMakerRole && (
+        <p className="mt-3 text-xs"><span className="font-semibold">Who to approach:</span> {item.account.decisionMakerRole}. No one in that role is named on pages we could check.</p>
       )}
     </section>
   );

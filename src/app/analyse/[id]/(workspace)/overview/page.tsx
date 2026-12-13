@@ -78,6 +78,11 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
       cta: prospects.length ? `Review ${prospects.length + asking.length} leads` : "Review who’s asking",
       basis: "research",
     };
+  } else if (running && (research?.live?.findings.length ?? 0) > 0) {
+    // Verified while the run continues: worth acting on now, though the list can still grow.
+    const found = research!.live!.findings;
+    const lead = found.find((item) => item.track === "demand") ?? found[0];
+    move = { eyebrow: "Verified so far · research still running", title: `Start with ${lead.subject.name}`, body: `${found.length} ${found.length === 1 ? "lead has" : "leads have"} passed every evidence check so far. ${nextStep(lead)}`, href: `${base}/opportunities`, cta: `See ${found.length === 1 ? "the lead" : `${found.length} leads`}`, basis: "research" };
   } else if (running) {
     move = { eyebrow: "Research in progress", title: `${PHASE_LABELS[research!.phase]}…`, body: `${competitors.length ? `${competitors.length} ${competitors.length === 1 ? "competitor" : "competitors"} confirmed on their own sites so far. ` : ""}Research runs on our servers and keeps going if you leave. Findings appear as they’re verified.`, href: `${base}/opportunities`, cta: "Watch progress", basis: "none" };
   } else if (result && pain) {
@@ -92,7 +97,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
 
   const counts = result ? countBy(result.opportunities) : null;
   const visibleTotal = result ? result.opportunities.length + restricted.opportunities : null;
-  const researchLabel = !research ? "Not started" : running ? "Running" : research.status === "failed" ? "Stopped" : "Complete";
+  const researchLabel = !research ? "Not started" : running ? "In progress" : research.status === "failed" ? "Stopped" : "Complete";
   const creditLabel = signedIn ? allowance.label : "Sign in to research";
 
   return (
@@ -102,7 +107,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
         {signedIn && checkout === "return" && (returnedPayment || !access.founderPass) && <PaymentStatus analysisId={snapshot.id} paymentId={returnedPayment} />}
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-sand-deep pb-5">
           <div>
-            <p className="font-mono text-xs tracking-[0.12em] text-scribble uppercase">Founder workspace</p>
+            <p className="font-mono text-xs tracking-[0.12em] text-scribble uppercase">Workspace</p>
             <h2 className="mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl">{name}</h2>
             <p className="mt-1 text-sm text-muted">{snapshot.domain} · analysed {formatDate(snapshot.createdAt) ?? "date unavailable"}</p>
           </div>
@@ -153,7 +158,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
           <Metric label="Competitors verified" value={research ? String(competitors.length) : "—"} />
           <Metric label="Pain points" value={result?.market ? String(result.market.painPoints.length + restricted.painPoints) : "—"} />
           <Metric label="In your tracker" value={String(active.length)} />
-          <Metric label={`Research · ${creditLabel}`} value={researchLabel} />
+          <Metric label="Research" value={researchLabel} />
         </dl>
 
         <div className="grid gap-6 lg:grid-cols-3">
@@ -166,7 +171,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
                 {restricted.opportunities > 0 && <li>+{restricted.opportunities} more with Founder Pass</li>}
               </ul>
             ) : (
-              <p className="mt-3 text-sm text-muted">{running ? `${research!.progress.queriesRun} searches run, ${research!.progress.sourcesFound} sources found so far.` : "Not researched yet. Website segments are hypotheses until checked against public evidence."}</p>
+              <p className="mt-3 text-sm text-muted">{running ? `${research!.live?.findings.length ? `${research!.live.findings.length} verified so far · ` : ""}${research!.progress.queriesRun} searches run, ${research!.progress.sourcesFound} sources found.` : "Not researched yet. Website segments are hypotheses until research checks them."}</p>
             )}
             <p className="mt-2 text-sm">{active.length ? `${active.length} tracked · ${customers} marked customer` : "Nothing saved yet."}</p>
             <div className="mt-3 flex gap-4 text-sm font-bold">

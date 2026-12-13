@@ -253,7 +253,7 @@ function CompetitorCard({ competitor, ours, restricted, productName }: { competi
             <dt className="font-semibold">Price:</dt>
             <dd>
               {!profile ? <span className="text-muted">Not checked</span> : profile.pricing.model === "not_published" ? (
-                <span className="text-muted">Not published on the pages we read{pricingPage ? <> · <a href={pricingPage} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">check their pricing page ↗</a></> : null}</span>
+                <span className="text-muted">No price found on the pages we read{pricingPage ? <> · <a href={pricingPage} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">check their pricing page ↗</a></> : null}</span>
               ) : (
                 <span>{price.from ? `From ${price.from}` : PRICING_MODEL_LABELS[profile.pricing.model]}{price.freeTier ? " · free tier" : ""}</span>
               )}
@@ -313,7 +313,7 @@ function PricingComparison({ competitors, ownPricing, productName }: { competito
               return (
                 <tr key={item.name}>
                   <th scope="row" className="px-4 py-3 font-semibold">{item.name}</th>
-                  <td className="px-4 py-3">{published ? PRICING_MODEL_LABELS[profile.pricing.model] : <span className="text-muted">Not published</span>}</td>
+                  <td className="px-4 py-3">{published ? PRICING_MODEL_LABELS[profile.pricing.model] : <span className="text-muted">Not found</span>}</td>
                   <td className="px-4 py-3 tabular-nums">{published ? price.from ?? "See quote" : "—"}</td>
                   <td className="px-4 py-3">{published ? (price.freeTier ? "Yes" : "Not stated") : "—"}</td>
                 </tr>
@@ -322,7 +322,7 @@ function PricingComparison({ competitors, ownPricing, productName }: { competito
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-muted">“Not published” means no price was on the pages we read, not that the product is free.</p>
+      <p className="mt-2 text-xs text-muted">“Not found” means we couldn’t read a price on their pages (it may load in the app or sit behind a sales form), not that they have no pricing or are free.</p>
     </section>
   );
 }

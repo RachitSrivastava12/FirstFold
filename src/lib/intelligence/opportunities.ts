@@ -118,6 +118,8 @@ export const ACTION_KINDS = [
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 export const REJECTION_REASONS = [
+  "generic_evidence",
+  "partner_not_customer",
   "self_reference",
   "direct_competitor",
   "builds_competitor",
@@ -167,6 +169,8 @@ export const REJECTION_LABELS: Record<RejectionReason, string> = {
   resolved: "The problem was already solved",
   stale: "Too old to act on",
   workflow_without_fit: "Related topic, but nothing the product actually does",
+  generic_evidence: "Right industry, but their page shows no specific workflow",
+  partner_not_customer: "A product or platform in your space: a possible partner, not a customer",
   incompatible: "The product can't solve the stated problem",
   self_hosting_required: "Needs self-hosting or open source; the product is a managed service",
   excluded_by_founder: "In an industry you excluded",
@@ -286,7 +290,7 @@ export const PRICING_MODEL_LABELS: Record<PricingModel, string> = {
   one_time: "One-time",
   free: "Free",
   custom_quote: "Custom quote",
-  not_published: "Not published",
+  not_published: "Price not found",
 };
 
 /** A quote checked verbatim against the page it came from. */
@@ -414,6 +418,8 @@ export const namedPersonSchema = z.object({
   sourceUrl: httpUrl,
   /** Text from that page containing the name (and role, when given). */
   quote: z.string().max(300),
+  /** Why this person, in plain words (their role matches who decides, or they lead the company). Never a claim about intent. */
+  relevance: z.string().max(240).nullable().optional(),
 });
 export type NamedPerson = z.infer<typeof namedPersonSchema>;
 

@@ -21,6 +21,8 @@ type DrawerProps = {
   productName: string;
   saved: boolean;
   founderPass: boolean;
+  /** Shown while research still runs: evidence only, saving waits for the final result. */
+  live?: boolean;
   onClose: () => void;
   onSaved: (id: string, status: "saved" | "dismissed") => void;
 };
@@ -34,7 +36,7 @@ export function OpportunityDrawer(props: DrawerProps) {
   );
 }
 
-function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved }: DrawerProps & { item: Opportunity }) {
+function DrawerBody({ analysisId, item, productName, saved, founderPass, live = false, onSaved }: DrawerProps & { item: Opportunity }) {
   const [draft, setDraft] = useState(item.messageDraft ?? "");
   const [state, setState] = useState<"idle" | "saving" | "saved" | "dismissed" | "limit" | "error">("idle");
   const [message, setMessage] = useState("");
@@ -145,6 +147,9 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved
             <p className="text-xs text-muted">No message is suggested here: {item.action.kind === "join_community" || item.action.kind === "reply_in_thread" ? "take part as yourself first and disclose that you built the product." : "the next step isn’t a message."}</p>
           )}
 
+          {live ? (
+            <p className="sticky -bottom-5 -mx-5 -mb-5 border-t border-sand-deep bg-cream px-5 py-4 text-xs text-muted sm:-mx-6 sm:px-6">Verified while research runs. You can save it to your tracker when the run finishes.</p>
+          ) : (
           <div className="sticky -bottom-5 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-sand-deep bg-cream px-5 py-4 sm:-mx-6 sm:px-6">
             <button type="button" disabled={state === "saving"} onClick={() => void save("saved")} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 font-bold text-cream disabled:opacity-50">
               {saved || state === "saved" ? <BookmarkCheck aria-hidden="true" className="size-4" /> : <Bookmark aria-hidden="true" className="size-4" />}
@@ -163,6 +168,7 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved
               </div>
             )}
           </div>
+          )}
         </div>
   );
 }

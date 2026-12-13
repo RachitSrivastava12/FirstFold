@@ -148,7 +148,7 @@ describe("research planning", () => {
 
   it("adds switching templates for verified competitors and drops switching queries without one", () => {
     const out = plan([{ track: "demand", angle: "alternative_seeking", provider: "web", query: "alternative to some unknown tool" }]);
-    expect(out.map((item) => item.query)).toEqual(expect.arrayContaining(["Shortbird alternative"]));
+    expect(out.map((item) => item.query)).toEqual(expect.arrayContaining(["switched from Shortbird"]));
     expect(out.some((item) => item.query.includes("unknown"))).toBe(false);
   });
 

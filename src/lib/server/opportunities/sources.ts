@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { request as httpsRequest } from "node:https";
 import type { ProfileKind, ResearchTrack, SearchAngle, SourceProvider, SourceType } from "@/lib/intelligence/opportunities";
 import { registrableDomain } from "@/lib/server/extraction/discovery";
 
@@ -54,6 +55,10 @@ export type FoundSource = {
     contactRoute?: { kind: "contact_page" | "role_email"; value: string };
     /** Profiles the prospect publishes: on their own site, their own platform page, or their own HN "about". */
     profiles?: Array<{ kind: ProfileKind; url: string; via: "own_site" | "source_page" | "provider_api" }>;
+    /** The organisation's own team, about or leadership page, linked from the page read. */
+    teamPage?: string;
+    /** Decision-makers that page names, each verified against its text. */
+    teamPeople?: Array<{ name: string; role: string | null; sourceUrl: string; quote: string }>;
   };
 };
 
@@ -118,10 +123,16 @@ export const BLOCKED_SOURCES: Record<string, string> = {
   // Structured providers are read through their APIs, never scraped.
   "news.ycombinator.com": "Read through the Hacker News search API instead.",
   "github.com": "Read through the GitHub API instead.",
+  // Copies of other platforms: the same terms apply to the copy.
+  "sentinel-team.org": "A copy of Reddit content; Reddit is out of scope (platform terms).",
+  "betterhackernews.com": "A Hacker News mirror; read through the Hacker News API instead.",
+  "hackerneue.com": "A Hacker News mirror; read through the Hacker News API instead.",
 };
 
 /** Excluded from Firecrawl web search requests (the API takes up to 30). */
 export const WEB_SEARCH_EXCLUDES = Object.keys(BLOCKED_SOURCES).slice(0, 28);
+/** Exa takes a longer exclude list. */
+export const EXA_SEARCH_EXCLUDES = Object.keys(BLOCKED_SOURCES);
 
 export function blockedReason(url: string): string | null {
   try {
@@ -194,4 +205,76 @@ export function unwrapRedirect(raw: string): { url: string; opaque: boolean } {
 /** Providers that return only a URL and title: the page itself must be read before anything is quoted. */
 export function needsPageRead(provider: FoundSource["provider"]): boolean {
   return provider === "firecrawl_web" || provider === "exa";
+}
+
+const GOOGLE_REDIRECT_HOST = /^(?:www\.)?google\.[a-z.]+$/;
+
+/** One hop: the status and Location of a GET, never following it and never reading a body. */
+export type RedirectHop = (url: string, timeoutMs: number) => Promise<{ status: number; location: string | null }>;
+
+/**
+ * A raw HTTPS request rather than fetch: the framework's patched fetch was seen
+ * to follow redirects despite redirect "manual" (live benchmark, 2026-12-13),
+ * which would load the destination. This reads the status line and headers,
+ * then closes the connection.
+ */
+const httpsHop: RedirectHop = (url, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    const req = httpsRequest(url, { method: "GET", headers: { "User-Agent": "Mozilla/5.0 (compatible; FirstFold research)", Accept: "text/html" }, timeout: timeoutMs }, (res) => {
+      const location = res.headers.location ?? null;
+      resolve({ status: res.statusCode ?? 0, location: Array.isArray(location) ? location[0] : location });
+      res.destroy();
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
+    req.end();
+  });
+
+/**
+ * Resolves an opaque google.com/goto link to its destination by asking Google
+ * for the redirect, never loading the destination: at most `maxHops`
+ * requests, each with a short deadline, and only to Google's own redirect
+ * endpoints. The Location must be an http(s) URL outside Google; the caller
+ * still runs every safety check before reading it. Returns null when it can't
+ * be resolved; the link then stays opaque.
+ */
+export async function resolveGoogleRedirect(raw: string, deps: { hop?: RedirectHop; fetch?: typeof fetch; timeoutMs?: number; maxHops?: number } = {}): Promise<string | null> {
+  let current: URL;
+  try {
+    current = new URL(raw);
+  } catch {
+    return null;
+  }
+  // Tests may inject fetch; production uses the raw hop.
+  const hop: RedirectHop = deps.hop ?? (deps.fetch
+    ? async (url, timeoutMs) => {
+      const response = await deps.fetch!(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status, location: response.headers.get("location") };
+    }
+    : httpsHop);
+  for (let index = 0; index < (deps.maxHops ?? 2); index += 1) {
+    if (current.protocol !== "https:" || !GOOGLE_REDIRECT_HOST.test(current.hostname) || !/^\/(?:goto|url)\/?$/.test(current.pathname)) return null;
+    let answer: { status: number; location: string | null };
+    try {
+      answer = await hop(current.href, deps.timeoutMs ?? 4_000);
+    } catch {
+      return null;
+    }
+    if (answer.status < 300 || answer.status >= 400 || !answer.location) return null;
+    let next: URL;
+    try {
+      next = new URL(answer.location, current);
+    } catch {
+      return null;
+    }
+    if (!/^https?:$/.test(next.protocol) || next.username || next.password) return null;
+    // Google bounces google.com to www.google.com first; anything else on Google is not a destination.
+    if (GOOGLE_REDIRECT_HOST.test(next.hostname)) {
+      current = next;
+      continue;
+    }
+    return canonicalUrl(next.href);
+  }
+  return null;
 }

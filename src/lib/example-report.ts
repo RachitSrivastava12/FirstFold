@@ -38,6 +38,8 @@ export const customerMatches: ReadonlyArray<{
   signal: string;
   source: string;
   fit: Fit;
+  /** What the report suggests doing next (fictional). */
+  next: string;
 }> = [
   {
     name: "Harbour & Hearth Coffee",
@@ -45,6 +47,7 @@ export const customerMatches: ReadonlyArray<{
     signal: "Hiring six part-time baristas",
     source: "Job listing",
     fit: "Strong",
+    next: "Ask how they’ll schedule six new part-timers across four cafés.",
   },
   {
     name: "Little Fern Bakehouse",
@@ -52,6 +55,7 @@ export const customerMatches: ReadonlyArray<{
     signal: "Owner posted about rota chaos over the holidays",
     source: "Public post",
     fit: "Strong",
+    next: "Reply to the owner’s post about holiday rota chaos, saying you built Tidyshift.",
   },
   {
     name: "Northside Kitchen Co.",
@@ -59,6 +63,7 @@ export const customerMatches: ReadonlyArray<{
     signal: "Opening a second site in March",
     source: "Local news",
     fit: "Good",
+    next: "Offer a set-up call before the second site opens in March.",
   },
 ];
 

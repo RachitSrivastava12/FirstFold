@@ -75,7 +75,8 @@ export function visibleOpportunityView(view: OpportunityView | null, founderPass
   return {
     ...view,
     result: view.result ? visibleOpportunityResult(view.result, false) : null,
-    live: view.live ? { ...view.live, competitors: view.live.competitors.map(basicCompetitor) } : null,
+    // Findings shown while research runs follow the same preview rule as the final result.
+    live: view.live ? { ...view.live, competitors: view.live.competitors.map(basicCompetitor), findings: freeSelection(view.live.findings), pain: view.live.pain.slice(0, FREE_PAIN_POINTS) } : null,
   };
 }
 

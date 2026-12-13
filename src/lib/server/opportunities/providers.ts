@@ -3,7 +3,7 @@ import { AppError } from "@/lib/server/app-error";
 import { registrableDomain } from "@/lib/server/extraction/discovery";
 import { searchWeb } from "@/lib/server/extraction/firecrawl";
 import { getExaApiKey, getGithubToken } from "@/lib/server/env";
-import { canonicalUrl, htmlToText, sourceKey, unwrapRedirect, WEB_SEARCH_EXCLUDES, type FoundSource } from "@/lib/server/opportunities/sources";
+import { canonicalUrl, EXA_SEARCH_EXCLUDES, htmlToText, resolveGoogleRedirect, sourceKey, unwrapRedirect, WEB_SEARCH_EXCLUDES, type FoundSource } from "@/lib/server/opportunities/sources";
 
 /**
  * Search providers. Each returns normalised sources and never throws raw
@@ -263,15 +263,22 @@ const FORUM_PATH = /\/(?:t|topic|topics|thread|threads|discussions?|forum|forums
 
 export async function searchWebSources(
   search: ProviderSearch & { tbs?: string; excludeDomains: string[] },
-  deps: { searchWeb?: typeof searchWeb } = {},
+  deps: { searchWeb?: typeof searchWeb; resolveRedirect?: (url: string) => Promise<string | null> } = {},
 ): Promise<FoundSource[]> {
-  const results = await (deps.searchWeb ?? searchWeb)({
+  const raw = await (deps.searchWeb ?? searchWeb)({
     query: search.query,
     limit: search.limit,
     tbs: search.tbs,
     excludeDomains: [...new Set([...search.excludeDomains, ...WEB_SEARCH_EXCLUDES])].slice(0, 30),
     timeoutMs: search.timeoutMs,
   });
+  // Opaque google.com/goto links are resolved by asking Google for the redirect (never loading the target).
+  const resolve = deps.resolveRedirect ?? ((url: string) => resolveGoogleRedirect(url));
+  const results = await Promise.all(raw.map(async (result) => {
+    if (!unwrapRedirect(result.url).opaque) return result;
+    const target = await resolve(result.url).catch(() => null);
+    return target ? { ...result, url: target } : result;
+  }));
   return finish(
     results.flatMap((result): Partial[] => {
       const unwrapped = unwrapRedirect(result.url);
@@ -331,7 +338,7 @@ export async function searchExa(
     // Exa takes either a domain allow-list or a block-list, not both.
     ...(search.includeDomains?.length
       ? { includeDomains: search.includeDomains.slice(0, 20) }
-      : { excludeDomains: [...new Set([...search.excludeDomains, ...WEB_SEARCH_EXCLUDES])].slice(0, 100) }),
+      : { excludeDomains: [...new Set([...search.excludeDomains, ...EXA_SEARCH_EXCLUDES])].slice(0, 100) }),
   };
   let response: Response;
   try {

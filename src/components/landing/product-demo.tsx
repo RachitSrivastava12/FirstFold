@@ -71,7 +71,11 @@ function DiscoverPanel() {
 
       <ul className="divide-y divide-sand-deep rounded-2xl border border-sand-deep bg-white">
         {customerMatches.map((match) => (
-          <li key={match.name} className="grid gap-1 p-4 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+          <li
+            key={match.name}
+            tabIndex={0}
+            className="group grid gap-1 p-4 outline-none transition-colors hover:bg-sun-soft/40 focus-visible:bg-sun-soft/40 focus-visible:ring-2 focus-visible:ring-ink/30 sm:grid-cols-[1fr_auto] sm:items-start sm:gap-4"
+          >
             <div>
               <p className="font-semibold">
                 {match.name} <span className="font-normal text-muted">· {match.detail}</span>
@@ -79,14 +83,17 @@ function DiscoverPanel() {
               <p className="mt-0.5 text-sm text-muted">
                 {match.signal} <span className="text-faint">—</span> source: {match.source.toLowerCase()}
               </p>
+              {/* The suggested next step: always shown on small screens, revealed on hover or focus on larger ones. */}
+              <p className="mt-2 border-l-2 border-sun pl-2 text-sm font-semibold transition-all duration-200 motion-reduce:transition-none sm:max-h-0 sm:overflow-hidden sm:opacity-0 sm:group-hover:max-h-16 sm:group-hover:opacity-100 sm:group-focus-visible:max-h-16 sm:group-focus-visible:opacity-100">
+                Next: {match.next}
+              </p>
             </div>
             <FitMark fit={match.fit} />
           </li>
         ))}
       </ul>
       <p className="mt-4 text-sm text-muted">
-        Businesses above are fictional. In a real report, every match links to the public source it
-        came from.
+        Hover a business to see the suggested next step. These businesses are fictional; in a real report every match links to its public source.
       </p>
     </div>
   );

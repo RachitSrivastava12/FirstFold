@@ -73,8 +73,9 @@ describe("offline evaluation on labelled fixtures", () => {
     expect(Object.values(metrics.byLabel).reduce((sum, value) => sum + (value ?? 0), 0)).toBe(result.opportunities.length);
     expect(Object.values(metrics.byTrack).reduce((sum, value) => sum + (value?.qualified ?? 0), 0)).toBe(result.opportunities.length);
     expect(metrics.screenedOut + metrics.triagedOut + metrics.assessed + metrics.eligibleNotAssessed + metrics.repositoriesRejected + (metrics.rejectionReasons.fetch_failed ?? 0)).toBe(metrics.candidatesDiscovered);
-    // strategy, competitor profiles, plan, triage, assessment batches, market synthesis
-    expect(result.usage.llmCalls).toBe(8);
+    // strategy, competitor profiles, plan, triage, assessment batches (sources needing no page
+    // read are assessed early, as their own batch), market synthesis
+    expect(result.usage.llmCalls).toBe(9);
     expect(result.usage.actualUsd).toBeNull();
   });
 
@@ -286,11 +287,27 @@ describe("partial failures and budgets", () => {
     expect(result.completeness).toBe("partial");
   });
 
+  it("keeps verified results when the spend budget refuses candidate screening, instead of failing the run", async () => {
+    // Live benchmark 2026-12-13: the dollar budget ran out at a second-pass triage and failed the run.
+    const world = scriptedWorld(LINKWELL);
+    const original = world.deps.llm!;
+    world.deps.llm = (async (request: Parameters<typeof original>[0]) => {
+      if (request.name === "candidate_triage") throw new AppError("budget_exceeded", "Run budget reached");
+      return original(request);
+    }) as typeof original;
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(run?.status).toBe("completed");
+    const view = toOpportunityView(run!);
+    expect(view.result?.limitations.join(" ")).toMatch(/didn't allow screening every candidate/);
+    expect(view.result?.opportunities.length).toBeGreaterThan(0);
+  });
+
   it("counts failed model attempts against the cap", async () => {
     const { result, world } = await runOfflineEvaluation(LINKWELL, { modelFailures: 1, limits: { secondPassSearches: 0 } });
     const sent = Object.values(world.calls.llm).reduce((sum, count) => sum + count, 0);
     expect(result.usage.llmCalls).toBe(sent);
-    expect(sent).toBe(9);
+    expect(sent).toBe(10);
   });
 
   it("makes no web calls when the web budget is zero", async () => {
@@ -524,5 +541,88 @@ describe("migration safety", () => {
     expect(ledger).toMatch(/add column if not exists run_id uuid not null default gen_random_uuid\(\)/);
     expect(ledger).toMatch(/enable row level security/);
     expect(ledger).toMatch(/where s\.used < p_cap/);
+  });
+});
+
+describe("named decision-makers from a company's own team page", () => {
+  const BRIGHTPATH = "https://brightpath-agency.example/services";
+  const TEAM = "https://brightpath-agency.example/team";
+  const services = LINKWELL.pages[BRIGHTPATH] as Exclude<EvalWorld["pages"][string], "error">;
+  const withTeam: EvalWorld = {
+    ...LINKWELL,
+    pages: {
+      ...LINKWELL.pages,
+      [BRIGHTPATH]: { ...services, links: [...services.links, TEAM, "https://elsewhere.example/team"] },
+      [TEAM]: page(TEAM, "Our team — Brightpath Digital", "# Meet the team\n\nPriya Raman, Founder & CEO, started Brightpath in 2016 after a decade in retail marketing.\n\nTom Alvarez, Head of Client Reporting, runs the monthly reports every client receives.\n\nOur designers and strategists work across search, social and email.", { siteName: "Brightpath Digital" }),
+    },
+    teamPeople: {
+      [TEAM]: [
+        { name: "Priya Raman", role: "Founder & CEO", quote: "Priya Raman, Founder & CEO, started Brightpath in 2016" },
+        { name: "Tom Alvarez", role: "Head of Client Reporting", quote: "Tom Alvarez, Head of Client Reporting, runs the monthly reports" },
+        // Invented: not on the page. Must never reach the founder.
+        { name: "Dana Whitfield", role: "VP Marketing", quote: "Dana Whitfield, VP Marketing" },
+      ],
+    },
+  };
+
+  it("adds only people the page names, with role, source and why they matter", async () => {
+    const { world, result } = await runOfflineEvaluation(withTeam);
+    expect(world.calls.scrape).toContain(TEAM);
+    expect(world.calls.scrape).not.toContain("https://elsewhere.example/team");
+    const prospect = result.opportunities.find((item) => item.subject.name === "Brightpath Digital")?.prospect;
+    expect(prospect?.people.map((person) => [person.name, person.role, person.sourceUrl])).toEqual([
+      ["Priya Raman", "Founder & CEO", TEAM],
+      ["Tom Alvarez", "Head of Client Reporting", TEAM],
+    ]);
+    expect(prospect?.people[0].relevance).toMatch(/Leads the company/);
+    expect(JSON.stringify(result)).not.toContain("Dana Whitfield");
+  });
+
+  it("keeps the company and its suggested role when the team page can't be read", async () => {
+    const { result } = await runOfflineEvaluation({ ...withTeam, pages: { ...withTeam.pages, [TEAM]: "error" } });
+    const item = result.opportunities.find((entry) => entry.subject.name === "Brightpath Digital");
+    expect(item?.prospect?.people).toEqual([]);
+    expect(item?.account?.decisionMakerRole).toBeTruthy();
+    expect(result.limitations.join(" ")).toMatch(/Team pages .* couldn't be read/);
+  });
+});
+
+describe("progressive results", () => {
+  it("shows verified findings while the run continues, never unassessed candidates, and the final result reconciles", async () => {
+    const world = scriptedWorld(LINKWELL, { limits: { secondPassSearches: 0 } });
+    const id = await seedAnalysis(world.store, LINKWELL);
+    await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    const seen: Array<{ step: string; findings: string[]; pain: number }> = [];
+    // Watch every mid-step save, as a polling browser would.
+    const checkpoint = world.store.checkpointResearch!.bind(world.store);
+    world.store.checkpointResearch = async (...args) => {
+      const ok = await checkpoint(...args);
+      const run = await world.store.getResearch(id, KIND);
+      const view = toOpportunityView(run!);
+      seen.push({ step: run!.step, findings: view.live?.findings.map((item) => item.subject.name) ?? [], pain: view.live?.pain.length ?? 0 });
+      return ok;
+    };
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    const final = toOpportunityView(run!);
+    expect(final.live).toBeNull();
+    // Findings appeared before the run finished, some of them before page reads were done.
+    expect(seen.some((entry) => entry.findings.length > 0)).toBe(true);
+    expect(seen.find((entry) => entry.findings.length > 0)?.step).toBe("read");
+    // Everything shown early is in the final result (nothing shown and then withdrawn here).
+    const finalNames = new Set(final.result!.opportunities.map((item) => item.subject.name));
+    for (const entry of seen) for (const name of entry.findings) expect(finalNames.has(name)).toBe(true);
+    // Rejected candidates are never published, even provisionally.
+    const rejected = new Set(final.result!.rejected.map((item) => item.title));
+    for (const entry of seen) for (const name of entry.findings) expect(rejected.has(name)).toBe(false);
+  });
+
+  it("refuses a checkpoint from a worker that no longer holds the lease", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const id = await seedAnalysis(world.store, LINKWELL);
+    await startOpportunityResearch(world.deps, id, EVAL_OWNER);
+    const token = await world.store.claimResearch(id, KIND, 60, 3);
+    expect(await world.store.checkpointResearch!(id, KIND, "not-the-token", { provisional: { at: "x", opportunities: [], pain: [] } })).toBe(false);
+    expect(await world.store.checkpointResearch!(id, KIND, token!, { marker: 1 })).toBe(true);
+    expect((await world.store.getResearch(id, KIND))?.state).toEqual({ marker: 1 });
   });
 });

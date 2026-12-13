@@ -9,6 +9,7 @@ import { OpportunityDrawer } from "@/components/workspace/opportunities/opportun
 import { ResearchProgress } from "@/components/workspace/opportunities/research-progress";
 import { strategyBuyerModel, type Opportunity, type OpportunityResearch } from "@/lib/intelligence/opportunities";
 import { opportunitiesCsv } from "@/lib/opportunities-csv";
+import type { OpportunityView } from "@/lib/server/opportunities/pipeline";
 import type { OpportunityPayload } from "@/lib/server/opportunity-access";
 import { CATEGORY_HINTS, CATEGORY_LABELS, categoryOf, countBy, emptyReason, fitAndIntent, nextStep, visibleCategories, type Category } from "@/lib/workspace/opportunity-categories";
 import { researchAllowance } from "@/lib/workspace/allowance";
@@ -118,6 +119,8 @@ export function OpportunityExperience({
 
       {data.research && running && <ResearchProgress analysisId={analysisId} view={data.research} hints={hints} now={now} />}
 
+      {data.research && running && <LiveFindings view={data.research} onOpen={setSelected} />}
+
       {data.research?.status === "failed" && (
         <section className="border-l-4 border-coral bg-white p-6 shadow-tile">
           <p className="font-mono text-xs tracking-wider text-coral uppercase">Research stopped</p>
@@ -162,6 +165,7 @@ export function OpportunityExperience({
           return next;
         })}
         founderPass={entitlement.founderPass}
+        live={running && !result?.opportunities.some((item) => item.id === selected?.id)}
       />
     </div>
   );
@@ -351,7 +355,48 @@ function Results({ analysisId, result, founderPass, hidden, saved, onOpen, onSav
   );
 }
 
-function OpportunityCard({ analysisId, item, saved, onOpen, onSaved }: { analysisId: string; item: Opportunity; saved: boolean; onOpen: () => void; onSaved: () => void }) {
+/**
+ * Findings that already passed every evidence rule while the run continues.
+ * Each opens with its full evidence; saving waits for the final result, which
+ * may add, re-rank or merge entries.
+ */
+function LiveFindings({ view, onOpen }: { view: OpportunityView; onOpen: (item: Opportunity) => void }) {
+  const findings = view.live?.findings ?? [];
+  const pain = view.live?.pain ?? [];
+  if (findings.length === 0 && pain.length === 0) return null;
+  return (
+    <section aria-labelledby="live-findings" className="space-y-4">
+      <div>
+        <h2 id="live-findings" className="font-display text-2xl font-bold">Verified so far</h2>
+        <p className="mt-1 max-w-2xl text-sm text-muted">
+          {findings.length > 0
+            ? `${findings.length === 1 ? "1 lead has" : `${findings.length} leads have`} passed every evidence check. Research is still running, so this list can grow or be re-ranked; you can save leads when it finishes.`
+            : "No lead has passed every evidence check yet. These problem reports are verified quotes; leads appear here as soon as one qualifies."}
+        </p>
+      </div>
+      {findings.length > 0 && (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {findings.map((item) => <OpportunityCard key={item.id} analysisId="" item={item} saved={false} live onOpen={() => onOpen(item)} onSaved={() => undefined} />)}
+        </div>
+      )}
+      {pain.length > 0 && (
+        <div className="bg-white p-5 shadow-tile">
+          <p className="font-mono text-xs tracking-wider text-scribble uppercase">Problems people describe · pain, not buying demand</p>
+          <ul className="mt-3 space-y-3">
+            {pain.slice(0, 3).map((item) => (
+              <li key={item.key} className="text-sm">
+                <q className="italic">{item.excerpt}</q>{" "}
+                <a href={item.url} target="_blank" rel="noopener noreferrer nofollow" className="text-xs text-muted underline underline-offset-2">{hostOf(item.url)}</a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function OpportunityCard({ analysisId, item, saved, live = false, onOpen, onSaved }: { analysisId: string; item: Opportunity; saved: boolean; live?: boolean; onOpen: () => void; onSaved: () => void }) {
   const evidence = item.evidence[0];
   const { fit, intent, tone } = fitAndIntent(item);
   const [saving, setSaving] = useState<"idle" | "saving" | "error">("idle");
@@ -391,20 +436,23 @@ function OpportunityCard({ analysisId, item, saved, onOpen, onSaved }: { analysi
       </p>
       <p className="mt-3 line-clamp-2 text-sm leading-relaxed"><span className="sr-only">Why they might need it: </span>{why}</p>
       <p className="mt-3 border-l-2 border-sun pl-3 text-sm font-semibold leading-snug">{nextStep(item)}</p>
-      <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
-        <button type="button" onClick={onOpen} className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-ink px-4 text-sm font-bold text-cream hover:bg-ink/85">
-          Evidence & draft
-        </button>
-        {!saved && (
-          <button type="button" onClick={() => void quickSave()} disabled={saving === "saving"} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-ink/20 px-4 text-sm font-semibold hover:border-ink/50 disabled:opacity-60">
-            <Bookmark aria-hidden="true" className="size-4" />{saving === "saving" ? "Saving…" : "Save"}
-          </button>
-        )}
+      <WhoToApproach item={item} />
+      <div className="mt-auto pt-4">
         {evidence && (
-          <a href={evidence.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">
-            {hostOf(evidence.url)} <ArrowUpRight aria-hidden="true" className="size-3.5" /><span className="sr-only">(opens the source in a new tab)</span>
+          <a href={evidence.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 max-w-full items-center gap-1 text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">
+            <span className="truncate">Source: {hostOf(evidence.url)}</span> <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /><span className="sr-only">(opens the source in a new tab)</span>
           </a>
         )}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={onOpen} className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-ink px-4 text-sm font-bold text-cream hover:bg-ink/85">
+            Evidence & draft
+          </button>
+          {!saved && !live && (
+            <button type="button" onClick={() => void quickSave()} disabled={saving === "saving"} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-ink/20 px-4 text-sm font-semibold hover:border-ink/50 disabled:opacity-60">
+              <Bookmark aria-hidden="true" className="size-4" />{saving === "saving" ? "Saving…" : "Save"}
+            </button>
+          )}
+        </div>
       </div>
       {note && <p role="alert" className="mt-2 text-xs text-coral">{note}</p>}
     </article>
@@ -449,4 +497,18 @@ function hostOf(url: string) {
   } catch {
     return "source";
   }
+}
+
+/** A named person from their own site when one was verified; otherwise the role to look for. */
+function WhoToApproach({ item }: { item: Opportunity }) {
+  const person = item.prospect?.people[0];
+  if (person) {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        Named on their site: <span className="font-semibold text-ink">{person.name}</span>{person.role ? `, ${person.role}` : ""}
+      </p>
+    );
+  }
+  const role = item.account?.decisionMakerRole;
+  return role ? <p className="mt-2 text-xs text-muted">Ask for: <span className="font-semibold text-ink">{role}</span> (no one named publicly)</p> : null;
 }
