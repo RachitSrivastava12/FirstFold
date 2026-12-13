@@ -168,6 +168,23 @@ export function findContactRoute(page: { url: string; links: string[]; content: 
   return null;
 }
 
+/** Words that turn a next step into a claim about the prospect's intent. */
+const INTENT_CLAIM = /\b(?:they|he|she) (?:want|wants|need|needs|are looking|is looking|would (?:buy|pay|love))\b|\b(?:ready|eager|keen) to (?:buy|switch|pay)\b|\binterested in (?:buying|your)\b/i;
+
+/**
+ * The model's next step for one prospect, if it is short, specific and makes
+ * no claim we can't support; otherwise the fallback. Only the first sentence
+ * is kept, so a long answer can't smuggle in a second claim.
+ */
+export function specificAction(proposed: string, fallback: string): string {
+  if (EMAIL.test(proposed)) return fallback;
+  const first = guardClaims(proposed).text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0] ?? "";
+  const words = first.split(" ").filter(Boolean).length;
+  if (words < 5 || words > 22 || EMAIL.test(first) || FLATTERY.test(first) || INTENT_CLAIM.test(first) || UNSUPPORTED_NUMBERS.test(first) || /\b(?:reach out|get in touch|contact them)\.?$/i.test(first)) return fallback;
+  const sentence = first.charAt(0).toUpperCase() + first.slice(1);
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
 /* ----------------------------------------------------------------------------
  * Shared checks
  * ------------------------------------------------------------------------- */
@@ -186,7 +203,9 @@ const RELATION_REJECTION: Partial<Record<RawAssessment["relation"], RejectionRea
 function effectiveTrack(source: FoundSource, raw: RawAssessment): ResearchTrack | RejectionReason {
   switch (raw.relation) {
     case "customer_company":
-      // Only a business's own website can show its workflow.
+      // An organisation's own repository (customers track) shows its engineering work.
+      if (source.provider === "github" && source.sourceType === "repository") return source.track === "customers" ? "customers" : "insufficient_evidence";
+      // Otherwise only a business's own website can show its workflow.
       if (!needsPageRead(source.provider)) return "insufficient_evidence";
       return source.track === "customers" || source.sourceType === "web_page" ? "customers" : "insufficient_evidence";
     case "individual_fit":
@@ -293,6 +312,8 @@ function confidenceOf(input: { identity: Opportunity["subject"]["identity"]; age
     reasons.push("Identified by a platform account");
   } else if (input.identity === "domain_only") {
     reasons.push("Identified by domain only");
+  } else if (input.identity === "named_on_listing") {
+    reasons.push("Named on a third-party job listing, not their own site");
   } else {
     score += 1;
     reasons.push("The channel's own page");
@@ -531,7 +552,7 @@ function qualifyDemand({ source, raw, context, matched, compatibility, age, evid
         ...(buyingIntent === "not_stated" ? ["They haven't said they would pay."] : []),
         ...(age === null ? ["We couldn't find when this was posted."] : []),
       ].slice(0, 4),
-      action: { kind: action.kind, summary: clip(guardClaims(raw.actionSummary).text || "Reply in the thread with a direct answer to their question.", 400), caution: action.caution },
+      action: { kind: action.kind, summary: specificAction(raw.actionSummary, "Reply in the thread with a direct answer to their question."), caution: action.caution },
       messageDraft: draft,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
       prospect: demandProspect(source, subject, raw, signal),
@@ -687,7 +708,7 @@ function qualifyIndividual({ source, raw, context, matched, fit, compatibility, 
       ].slice(0, 4),
       action: {
         kind: "contact_person",
-        summary: reachable ? "Reach out through a profile they publish, referring to what they wrote." : "Follow their work and reply where they publish before reaching out.",
+        summary: specificAction(raw.actionSummary, reachable ? "Message them through a profile they publish, referring to what they wrote." : "Follow their work and reply where they publish before reaching out."),
         caution: "They haven't asked for a product. Write one short, personal message that refers to their post, disclose that you built the product, and don't follow up more than once.",
       },
       messageDraft: draft,
@@ -706,18 +727,30 @@ function qualifyIndividual({ source, raw, context, matched, fit, compatibility, 
  * Track A: potential customers
  * ------------------------------------------------------------------------- */
 
+/** Third-party job boards and aggregators: the employer is named there, but the site is not theirs. */
+const JOB_BOARD_HOST = /(?:^|\.)(?:athyna\.com|greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com|myworkdayjobs\.com|builtin\.com|wellfound\.com|indeed\.com|glassdoor\.com|ziprecruiter\.com|linkedin\.com|smartrecruiters\.com|bamboohr\.com|recruitee\.com|teamtailor\.com|ycombinator\.com|otta\.com|welcometothejungle\.com|remoteok\.com|weworkremotely\.com|dice\.com|jooble\.org|simplyhired\.com)$/i;
+
 function qualifyCustomer({ source, raw, context, matched, fit, compatibility, evidence }: Common): Outcome {
   const { competitors } = context;
-  const domain = source.meta.pageDomain ?? "";
+  const repository = source.sourceType === "repository" && source.meta.repository ? source.meta.repository : null;
+  const domain = repository ? "github.com" : source.meta.pageDomain ?? "";
   if (!domain) return reject(source, "unverified_identity");
 
-  // Identity: the name must be the one the site itself uses.
+  // Identity: the name must be the one the site itself uses. A repository's organisation is its GitHub account.
   const named = raw.organisationName.trim();
   const pageText = `${source.title ?? ""} ${source.meta.siteName ?? ""} ${source.body ?? ""}`;
   const nameOnSite = named.length >= 2 && normalizeForMatch(pageText).includes(normalizeForMatch(named));
-  const subject: Opportunity["subject"] = nameOnSite
-    ? { name: clip(named, 160), kind: "company", url: `https://${domain}/`, identity: "named_on_own_site" }
-    : { name: domain, kind: "company", url: `https://${domain}/`, identity: "domain_only" };
+  const org = repository?.split("/")[0] ?? null;
+  // A job board or aggregator names the employer, but its domain is the board's, not theirs.
+  const listing = !org && JOB_BOARD_HOST.test(domain);
+  if (listing && !nameOnSite) return reject(source, "unverified_identity");
+  const subject: Opportunity["subject"] = org
+    ? { name: clip(nameOnSite ? named : org, 160), kind: "company", url: `https://github.com/${org}`, identity: "handle" }
+    : listing
+      ? { name: clip(named, 160), kind: "company", url: source.url, identity: "named_on_listing" }
+      : nameOnSite
+      ? { name: clip(named, 160), kind: "company", url: `https://${domain}/`, identity: "named_on_own_site" }
+      : { name: domain, kind: "company", url: `https://${domain}/`, identity: "domain_only" };
 
   // What they use today, only if their page says so.
   let existingSolution: string | null = null;
@@ -741,7 +774,7 @@ function qualifyCustomer({ source, raw, context, matched, fit, compatibility, ev
     fit === "strong" ? "The product addresses that workflow directly" : "Moderate fit: the product helps with a workflow their page shows",
     ...(switching ? [`Uses ${switching.name} today (named on their site)`] : existingSolution ? [`Uses ${existingSolution} today (named on their site)`] : []),
     ...(vendorInPlace ? ["Capped: they already buy a tool for this, so it's a switching sale"] : selfRun ? ["They run this themselves today"] : []),
-    subject.identity === "named_on_own_site" ? "Identity confirmed on their own site" : "Identified by domain only",
+    subject.identity === "named_on_own_site" ? "Identity confirmed on their own site" : subject.identity === "named_on_listing" ? "Named on a third-party job listing: confirm their own site" : "Identified by domain only",
     contactRoute ? "Publishes a contact route" : "No published contact route found",
     ...(people.length ? [`Names ${people.length === 1 ? "a decision-maker" : "decision-makers"} on its own site`] : []),
     "No buying intent shown: a fit, not demand",
@@ -788,7 +821,7 @@ function qualifyCustomer({ source, raw, context, matched, fit, compatibility, ev
       ].slice(0, 4),
       action: {
         kind: "contact_company",
-        summary: contactRoute ? "Check that the published route accepts product suggestions, then ask whether this workflow is a current problem." : "Find an appropriate business contact route and check whether this workflow is a current problem.",
+        summary: specificAction(raw.actionSummary, contactRoute ? "Ask whether this workflow is a problem for them today, through the contact route on their site." : "Find a business contact route on their site, then ask how they handle this today."),
         caution: contactRoute
           ? "Use the route they publish, keep it short, and lead with their workflow, not your product. Don't guess personal email addresses."
           : "We didn't find a published contact route. Use only what their site publishes; don't guess personal email addresses.",
@@ -799,7 +832,7 @@ function qualifyCustomer({ source, raw, context, matched, fit, compatibility, ev
         kind: "organization",
         name: subject.name,
         description: describe(raw),
-        website: subject.url,
+        website: subject.identity === "named_on_listing" ? null : subject.url,
         profiles: profileLinks(source),
         people,
         basis: "inferred_fit",
@@ -910,7 +943,7 @@ function qualifyChannel({ source, raw, context, evidence, age }: Common): Outcom
         clip(raw.uncertainty || "How many relevant people it actually reaches.", 300),
         "Audience size and results are not verified.",
       ],
-      action: { kind: action.kind, summary: clip(guardClaims(raw.actionSummary).text || "Follow the route the page describes.", 400), caution: action.caution },
+      action: { kind: action.kind, summary: specificAction(raw.actionSummary, "Follow the route the page describes."), caution: action.caution },
       messageDraft: null,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
       assessment: {
@@ -973,4 +1006,39 @@ export function rankOpportunities(items: Opportunity[], maxPerTrack: number): { 
     ranked.push(item);
   }
   return { ranked, duplicates, overflow };
+}
+
+/* ----------------------------------------------------------------------------
+ * Pain evidence (market intelligence, not leads)
+ * ------------------------------------------------------------------------- */
+
+/** A problem someone described in their own words, verified on the page. Evidence for pain points only. */
+export type PainEvidence = { key: string; url: string; title: string | null; author: string | null; publishedAt: string | null; excerpt: string };
+
+/** Rejections that say "not a lead", not "not a real problem". */
+const NOT_A_LEAD = new Set<RejectionReason>(["no_realistic_action", "unverified_identity"]);
+
+/**
+ * A verified first-hand problem report that isn't an actionable lead: an old
+ * forum thread, a post with no way to reply, an author we can't name. It
+ * shows the problem is real, so it can support a pain point; it is never
+ * shown as demand or as a prospect. Opportunities already carry their own
+ * evidence, so only "not a lead" rejections qualify here.
+ */
+export function painEvidence(source: FoundSource, raw: RawAssessment | undefined, outcome: Outcome, context: Pick<QualifyContext, "now">): PainEvidence | null {
+  if (!raw || !("rejected" in outcome) || !NOT_A_LEAD.has(outcome.rejected.reason)) return null;
+  if (raw.relation !== "person_with_need") return null;
+  if (raw.solvesStatedProblem === "no" || raw.resolved === "yes" || SOLVED_UPDATE.test(source.body ?? "")) return null;
+  if (!inAuthorText(raw.quote, source) || looksLikeArtifact(raw.quote) || (raw.quote.match(/\.\.\.|…/g) ?? []).length >= 2) return null;
+  // Problems older than two years say little about the market today.
+  const age = ageInDays(source.publishedAt, context.now);
+  if (age !== null && age > 730) return null;
+  return {
+    key: source.key,
+    url: source.url,
+    title: source.title ? clip(source.title, 300) : null,
+    author: source.author ? clip(source.author, 120) : null,
+    publishedAt: source.publishedAt,
+    excerpt: clip(raw.quote, 600),
+  };
 }

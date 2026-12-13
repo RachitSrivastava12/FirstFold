@@ -1,5 +1,6 @@
 import type { Entitlement } from "@/lib/server/product-store";
 import type { WorkspacePlanState } from "@/lib/server/opportunity-access";
+import { credits } from "@/lib/workspace/format";
 
 /**
  * What the owner may do with research in one workspace, for display only.
@@ -8,8 +9,10 @@ import type { WorkspacePlanState } from "@/lib/server/opportunity-access";
  *
  * - Every active workspace includes one research run. Explorer accounts get
  *   one included run in total, Founder Pass one per workspace.
- * - Founder Pass refreshes come from a shared pool, at most one per
- *   workspace every 24 hours.
+ * - Founder Pass research credits come from a shared pool. One credit runs
+ *   fresh research for a workspace, at most once per workspace every 24
+ *   hours. Browsing, switching workspaces and exporting never use one.
+ *   (The server and database call these "refreshes".)
  * - A locked workspace (over the plan's workspace limit) stays readable.
  */
 export type ResearchAllowance = {
@@ -27,11 +30,11 @@ export function researchAllowance(access: Entitlement, workspace: WorkspacePlanS
   const includedAvailable = !(workspace?.includedRunUsed ?? false) && (access.founderPass || !access.freeResearchUsed);
   const cooling = workspace?.refreshAvailableAt && Date.parse(workspace.refreshAvailableAt) > now ? workspace.refreshAvailableAt : null;
   const canRefresh = !locked && access.founderPass && access.refreshesRemaining > 0 && !cooling;
-  const refreshes = `${access.refreshesRemaining} ${access.refreshesRemaining === 1 ? "refresh" : "refreshes"} left`;
+  const creditsLeft = credits(access.refreshesRemaining);
   const label = locked
     ? "Workspace locked"
     : access.founderPass
-      ? includedAvailable ? `Included run ready · ${refreshes}` : refreshes
-      : includedAvailable ? "1 included run" : "Included run used";
+      ? includedAvailable ? `Included research ready · ${creditsLeft}` : `${creditsLeft} available`
+      : includedAvailable ? "1 free research run" : "Free research run used";
   return { locked, includedAvailable, canStart: !locked && includedAvailable, canRefresh, refreshAt: cooling, label };
 }

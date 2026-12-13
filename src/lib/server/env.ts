@@ -160,7 +160,7 @@ export function getOpportunityLimits() {
     webSearches: readInt("OPP_MAX_WEB_SEARCHES", 12, 0, 20),
     webResultsPerQuery: readInt("OPP_WEB_RESULTS_PER_QUERY", 8, 3, 10),
     hnSearches: readInt("OPP_MAX_HN_SEARCHES", 8, 0, 20),
-    githubSearches: readInt("OPP_MAX_GITHUB_SEARCHES", 5, 0, 10),
+    githubSearches: readInt("OPP_MAX_GITHUB_SEARCHES", 8, 0, 10),
     /**
      * Exa searches per run. Default 0: Exa is off until explicitly given a
      * budget. They replace (never add to) web searches on the customers
@@ -168,7 +168,7 @@ export function getOpportunityLimits() {
      */
     exaSearches: readInt("OPP_MAX_EXA_SEARCHES", 0, 0, 10),
     /** GitHub repository look-ups to confirm an integration request comes from a real project. Free; count as GitHub requests. */
-    repoChecks: readInt("OPP_MAX_REPO_CHECKS", 3, 0, 10),
+    repoChecks: readInt("OPP_MAX_REPO_CHECKS", 4, 0, 10),
     /** How long Exa results are reused. Kept short: see the Exa terms note in providers.ts. */
     exaCacheSeconds: readInt("OPP_EXA_CACHE_SECONDS", 86_400, 0, 7 * 86_400),
     structuredResultsPerQuery: readInt("OPP_STRUCTURED_RESULTS_PER_QUERY", 8, 3, 20),
@@ -177,7 +177,7 @@ export function getOpportunityLimits() {
     /** Competitor homepages checked (their own read allowance, never taken from prospect reads). */
     competitorChecks: readInt("OPP_MAX_COMPETITOR_CHECKS", 5, 0, 8),
     /** Competitor pricing pages read for the market comparison (competitor allowance). */
-    pricingReads: readInt("OPP_MAX_PRICING_READS", 3, 0, 8),
+    pricingReads: readInt("OPP_MAX_PRICING_READS", 4, 0, 8),
     /** Pages read at once. Firecrawl's free plan allows 2 concurrent requests; paid plans more. */
     readConcurrency: readInt("OPP_READ_CONCURRENCY", 2, 1, 6),
     /** Paid searches held back for a second, targeted pass when the first finds too few prospects. */

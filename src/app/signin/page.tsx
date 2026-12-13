@@ -6,7 +6,7 @@ import { Logo } from "@/components/brand/logo";
 import { EmailCodeForm } from "@/components/auth/email-code-form";
 import { accountsEnabled, currentUser, safeNext } from "@/lib/server/auth";
 
-export const metadata: Metadata = { title: "Sign in · FirstFold", robots: { index: false } };
+export const metadata: Metadata = { title: "Sign in", robots: { index: false } };
 
 const ERRORS: Record<string, string> = {
   rate_limited: "Too many sign-in attempts from this network. Wait a few minutes and try again.",

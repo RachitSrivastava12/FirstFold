@@ -138,7 +138,7 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorInfo> = {
   },
   forbidden: {
     title: "That request wasn't allowed",
-    message: "Refresh the page and try again.",
+    message: "Reload the page and try again.",
     retryable: false,
     httpStatus: 403,
   },
@@ -156,7 +156,7 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorInfo> = {
   },
   upgrade_required: {
     title: "This needs Founder Pass",
-    message: "You've used what Explorer includes. Founder Pass adds five workspaces, ten research refreshes and unlimited saved prospects.",
+    message: "You've used what Explorer includes. Founder Pass adds five workspaces, ten research credits and unlimited saved prospects.",
     retryable: false,
     httpStatus: 402,
   },
@@ -167,8 +167,8 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorInfo> = {
     httpStatus: 401,
   },
   refresh_cooldown: {
-    title: "Refreshed recently",
-    message: "Each workspace can be refreshed once every 24 hours.",
+    title: "New research available soon",
+    message: "Each workspace can run new research once every 24 hours. Your current results stay available.",
     retryable: false,
     httpStatus: 429,
   },

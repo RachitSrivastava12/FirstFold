@@ -303,7 +303,7 @@ const linkwell: EvalWorld = {
     ],
     "newsletter publisher sponsor links media kit": [],
     "looking for an alternative to Shortbird": [result(L.forumNoHandle, "UTM chaos", "Our UTM links are a mess.")],
-    "recommendations for branded links with shared utm templates": [result(L.forumAsk, "Branded links for clients? - MarketingOps Community", "We run campaigns for eight clients.")],
+    "recommendations for branded links with shared utm templates": [result(L.forumAsk, "Branded links for clients? - MarketingOps Community", "We run campaigns for eight clients."), result(L.forumNoHandle, "UTM chaos", "Our UTM links are a mess.")],
     "submit your marketing tool directory": [
       result(L.growthlistSubmit, "Submit your tool — Growthlist", "Submit your marketing tool for review."),
       result(L.toolsDirectory, "Marketing software directory", "A curated list of marketing software."),

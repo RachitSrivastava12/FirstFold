@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ContactLine, LegalPage, Section } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy · FirstFold",
+  title: "Privacy Policy",
   description: "What FirstFold stores, why, who processes it, how long we keep it and how to delete it.",
 };
 
@@ -93,7 +93,7 @@ export default function PrivacyPage() {
       </Section>
 
       <Section id="deletion" title="Deleting your account">
-        <p>You can permanently delete your account from your <Link href="/account" className="underline underline-offset-2">account page</Link>. Deletion happens immediately and removes your sign-in account, every workspace, website review, research result and saved prospect. It can’t be undone, and any unused refreshes are lost. Payment records are kept as described above. Dodo Payments keeps its own records of your purchase under its privacy policy.</p>
+        <p>You can permanently delete your account from your <Link href="/account" className="underline underline-offset-2">account page</Link>. Deletion happens immediately and removes your sign-in account, every workspace, website review, research result and saved prospect. It can’t be undone, and any unused research credits are lost. Payment records are kept as described above. Dodo Payments keeps its own records of your purchase under its privacy policy.</p>
       </Section>
 
       <Section id="rights" title="Your choices and rights">

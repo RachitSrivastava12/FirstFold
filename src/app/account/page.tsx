@@ -8,7 +8,7 @@ import { accountsEnabled, currentUser } from "@/lib/server/auth";
 import { requireAccountOwner, isSignedIn } from "@/lib/server/http";
 import { entitlement, FOUNDER_REFRESHES, listWorkspaces, workspaceLimit } from "@/lib/server/product-store";
 
-export const metadata: Metadata = { title: "Account · FirstFold", robots: { index: false } };
+export const metadata: Metadata = { title: "Account", robots: { index: false } };
 
 export default function AccountPage() {
   return (
@@ -49,15 +49,15 @@ async function Account() {
         <dl className="mt-4 grid gap-4 sm:grid-cols-3">
           <div><dt className="text-xs text-muted">Plan</dt><dd className="font-display text-lg font-bold">{access.founderPass ? "Founder Pass" : "Explorer"}</dd></div>
           <div><dt className="text-xs text-muted">Workspaces</dt><dd className="font-display text-lg font-bold tabular-nums">{Math.min(used, limit)} of {limit}</dd></div>
-          <div><dt className="text-xs text-muted">Refreshes</dt><dd className="font-display text-lg font-bold tabular-nums">{access.founderPass ? `${access.refreshesRemaining} left` : "—"}</dd></div>
+          <div><dt className="text-xs text-muted">Research credits</dt><dd className="font-display text-lg font-bold tabular-nums">{access.founderPass ? `${access.refreshesRemaining} available` : "—"}</dd></div>
         </dl>
         <p className="mt-4 text-sm text-muted">
           {access.founderPass
-            ? `Each workspace includes one research run. Refreshes come from one shared pool (Founder Pass adds ${FOUNDER_REFRESHES}), at most one per workspace every 24 hours.`
-            : "Explorer includes one workspace, one research run, three qualified prospects and three saved prospects."}
+            ? `Your first research run in each workspace is included. After that, one research credit runs fresh research for a workspace (Founder Pass adds ${FOUNDER_REFRESHES}, shared across workspaces, at most one new run per workspace a day). Browsing results, switching workspaces and exporting never use a credit.`
+            : "Explorer includes one workspace, one free research run, three qualified prospects and three saved prospects."}
         </p>
         {access.legacyCreditsConverted > 0 && (
-          <p className="mt-2 text-sm">Your {access.legacyCreditsConverted} earlier research {access.legacyCreditsConverted === 1 ? "credit was" : "credits were"} converted one-for-one into refreshes, and are included above.</p>
+          <p className="mt-2 text-sm">Your {access.legacyCreditsConverted} earlier research {access.legacyCreditsConverted === 1 ? "credit was" : "credits were"} carried over one-for-one, and are included above.</p>
         )}
       </section>
 

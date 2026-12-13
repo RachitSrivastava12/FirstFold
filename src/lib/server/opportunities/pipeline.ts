@@ -23,6 +23,7 @@ import {
   type ResearchUsage,
   type SourceProvider,
   SOURCE_PROVIDERS,
+  SOURCE_TYPES,
   PROFILE_KINDS,
 } from "@/lib/intelligence/opportunities";
 import type { ResearchStep } from "@/lib/intelligence/prospects";
@@ -36,16 +37,16 @@ import { ASSESS_BATCH, assessmentMessages, assessmentSchema, type RawAssessment 
 import { buildProductBrief, type ProductBrief } from "@/lib/server/opportunities/brief";
 import { canSpend, capFor, emptyUsage, estimateUsd, getPrices, recordSpend, reserveDurably, type OpportunityLimits, type Spend } from "@/lib/server/opportunities/budget";
 import { homepageUrl, parseFounderCompetitor, verifyCompetitor, type CompetitorPage } from "@/lib/server/opportunities/competitors";
-import { competitorProfileMessages, competitorProfilesSchema, evidenceRefs, pricingLink, synthesisMessages, synthesisSchema, verifyProfile, verifySynthesis, type CompetitorPages } from "@/lib/server/opportunities/market";
+import { competitorProfileMessages, competitorProfilesSchema, evidenceRefs, fallbackPricingUrl, pricingLink, synthesisMessages, synthesisSchema, verifyProfile, verifySynthesis, type CompetitorPages } from "@/lib/server/opportunities/market";
 import { planMessages,
   refineMessages, researchPlanSchema, validatePlan, webTimeFilter } from "@/lib/server/opportunities/plan";
-import { checkGithubRepo, fetchHnAbout, PUBLISHING_DOMAINS, searchExa, searchGithubIssues, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
-import { findContactRoute, qualify, rankOpportunities } from "@/lib/server/opportunities/qualify";
+import { checkGithubRepo, fetchHnAbout, PUBLISHING_DOMAINS, searchExa, searchGithubIssues, searchGithubRepos, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
+import { findContactRoute, painEvidence, qualify, rankOpportunities, type PainEvidence } from "@/lib/server/opportunities/qualify";
 import { individualBuyers, priority, screenCandidate, type ScreenContext } from "@/lib/server/opportunities/screen";
 import { isPublishingPlatform, ownerKey, profilesFromHnAbout, profilesFromPage } from "@/lib/server/opportunities/profiles";
 import { dedupeSources, needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
 import { buildStrategy, sourcePolicy, strategyMessages, strategyProposalSchema, trackQuotas, type SourcePolicy } from "@/lib/server/opportunities/strategy";
-import { TRIAGE_BATCH, TRIAGE_REJECTION, triageMessages, triageSchema } from "@/lib/server/opportunities/triage";
+import { TRIAGE_BATCH, TRIAGE_REJECTION, triageMessages, triageRemoves, triageSchema } from "@/lib/server/opportunities/triage";
 import { advanceLeasedRun } from "@/lib/server/research/engine";
 import { looksAddressedToAi } from "@/lib/server/research/candidates";
 import type { AnalysisStore, ResearchRun } from "@/lib/server/store/types";
@@ -120,7 +121,7 @@ const foundSourceSchema = z.object({
   url: z.string(),
   title: z.string().nullable(),
   snippet: z.string(),
-  sourceType: z.enum(["forum_comment", "forum_post", "issue", "web_page"]),
+  sourceType: z.enum(SOURCE_TYPES),
   author: z.string().nullable(),
   publishedAt: z.string().nullable(),
   body: z.string().nullable(),
@@ -411,8 +412,8 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
         if (!(await enrichPeople(deps, context, state))) return { step: "assess" };
         state.peopleEnriched = true;
       }
-      const research = finalise(deps, context, state);
-      research.market = await marketStep(deps, context, state, research);
+      const { research, pain } = finalise(deps, context, state);
+      research.market = await marketStep(deps, context, state, research, pain);
       // The synthesis call is part of this run's usage too.
       research.usage = { ...(state.usage as ResearchUsage) };
       return { step: "done", result: opportunityResearchSchema.parse(research) };
@@ -484,11 +485,19 @@ const MIN_PAGE_WORDS = 12;
  * waits out the provider's retry-after (when the step has time) instead of
  * sending more requests, so a throttle never burns the run's read budget.
  */
-let firecrawlCooldownUntil = 0;
+const firecrawlCooldowns = new WeakMap<object, number>();
+/** Milliseconds until Firecrawl may be called again, by the pipeline's clock. Shared by everything using this store. */
+function firecrawlCooling(deps: OpportunityDeps): number {
+  return (firecrawlCooldowns.get(deps.store) ?? 0) - (deps.clock ?? Date.now)();
+}
+function coolFirecrawl(deps: OpportunityDeps, seconds: number) {
+  const until = (deps.clock ?? Date.now)() + Math.min(60, seconds) * 1000;
+  firecrawlCooldowns.set(deps.store, Math.max(firecrawlCooldowns.get(deps.store) ?? 0, until));
+}
 const MAX_COOLDOWN_WAIT_MS = 15_000;
 
 async function waitForFirecrawl(deps: OpportunityDeps) {
-  const wait = firecrawlCooldownUntil - Date.now();
+  const wait = firecrawlCooling(deps);
   if (wait <= 0) return;
   if (wait > MAX_COOLDOWN_WAIT_MS || timeLeft(deps) < wait + RESERVE_MS) {
     throw new AppError("provider_busy", "Firecrawl is cooling down after a rate limit", { retryAfterSeconds: Math.ceil(wait / 1000) });
@@ -517,7 +526,7 @@ async function readPage(deps: OpportunityDeps, context: Context, state: Opportun
     page = await (deps.scrape ?? scrapePage)({ url, fullPage: false, screenshot: false, timeoutMs: PAGE_TIMEOUT_MS, maxAgeMs: ttl * 1000 });
   } catch (error) {
     const appError = toAppError(error);
-    if (appError.code === "provider_busy") firecrawlCooldownUntil = Math.max(firecrawlCooldownUntil, Date.now() + Math.min(60, appError.retryAfterSeconds ?? 10) * 1000);
+    if (appError.code === "provider_busy") coolFirecrawl(deps, appError.retryAfterSeconds ?? 10);
     throw error;
   }
   try {
@@ -576,7 +585,7 @@ async function strategyStep(deps: OpportunityDeps, context: Context, state: Oppo
     if (suggestion.homepage && checks < limits.competitorChecks) {
       checks += 1;
       try {
-        const read = await readPage(deps, context, state, suggestion.homepage, "competitor");
+        const read = await readAfterThrottle(deps, context, state, suggestion.homepage);
         if ("page" in read && !looksAddressedToAi(read.page.content)) page = { url: read.page.url, title: read.page.title, description: null, content: read.page.content };
       } catch (error) {
         if (toAppError(error).code === "config_missing") addLimitation(state, "Web reading isn't configured, so competitors couldn't be checked against their own sites.");
@@ -597,6 +606,23 @@ async function strategyStep(deps: OpportunityDeps, context: Context, state: Oppo
  * Every claim is checked against those pages. Never fails the run: without
  * profiles, competitors are still listed with their own positioning.
  */
+/**
+ * A competitor read that waits out one Firecrawl rate limit instead of
+ * giving up: profiling runs beside search, so a 429 there is common, and the
+ * shared cooldown would otherwise fail every later competitor instantly.
+ */
+async function readAfterThrottle(deps: OpportunityDeps, context: Context, state: OpportunityState, url: string) {
+  try {
+    return await readPage(deps, context, state, url, "competitor");
+  } catch (error) {
+    if (toAppError(error).code !== "provider_busy") throw error;
+    const wait = Math.min(Math.max(firecrawlCooling(deps), 2_000), 30_000);
+    if (timeLeft(deps) < wait + RESERVE_MS * 2) throw error;
+    await (deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))))(wait);
+    return readPage(deps, context, state, url, "competitor");
+  }
+}
+
 async function competitorStep(deps: OpportunityDeps, context: Context, state: OpportunityState) {
   const limits = limitsFor(deps);
   const competitors = (state.competitors ?? []).filter((item) => item.url && item.basis === "public").slice(0, limits.competitorChecks);
@@ -609,19 +635,22 @@ async function competitorStep(deps: OpportunityDeps, context: Context, state: Op
         addLimitation(state, "Not every competitor's pricing could be checked in time.");
         break;
       }
-      const home = await readPage(deps, context, state, competitor.url!, "competitor").catch(() => null);
+      const home = await readAfterThrottle(deps, context, state, competitor.url!).catch(() => null);
       if (!home) continue;
       if (!("page" in home) || looksAddressedToAi(home.page.content)) continue;
       const pages = [{ url: home.page.url, content: home.page.content }];
-      const pricing = pricingLink(home.page.url, home.page.links);
+      const pricing = pricingLink(home.page.url, home.page.links) ?? fallbackPricingUrl(home.page.url);
       if (pricing && pricingReads < limits.pricingReads) {
         pricingReads += 1;
-        const read = await readPage(deps, context, state, pricing, "competitor").catch((error) => (toAppError(error).code === "provider_busy" ? readPage(deps, context, state, pricing, "competitor").catch(() => null) : null));
+        const read = await readAfterThrottle(deps, context, state, pricing).catch(() => null);
         if (read && "page" in read && !looksAddressedToAi(read.page.content)) pages.push({ url: read.page.url, content: read.page.content });
       }
       items.push({ competitor, pages });
     }
-    if (items.length === 0) return;
+    if (items.length === 0) {
+      addLimitation(state, "Competitor websites couldn't be read in this run (the page reader was rate limited), so capabilities and pricing aren't compared.");
+      return;
+    }
     const raw = await callModel(deps, context, state, {
       schema: competitorProfilesSchema,
       name: "competitor_profiles",
@@ -642,8 +671,8 @@ async function competitorStep(deps: OpportunityDeps, context: Context, state: Op
 /* ---------------------------------- market -------------------------------- */
 
 /** Pain points, gaps and experiments from this run's verified material. Never fails the run. */
-async function marketStep(deps: OpportunityDeps, context: Context, state: OpportunityState, research: OpportunityResearch): Promise<MarketSynthesis | null> {
-  const refs = evidenceRefs(research.opportunities);
+async function marketStep(deps: OpportunityDeps, context: Context, state: OpportunityState, research: OpportunityResearch, pain: PainEvidence[] = []): Promise<MarketSynthesis | null> {
+  const refs = evidenceRefs(research.opportunities, pain);
   const strategy = research.strategy;
   const input = {
     brief: context.brief,
@@ -879,7 +908,7 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
       return item.provider === "hackernews"
         ? searchHackerNews(search, { fetch: deps.fetch })
         : item.provider === "github"
-          ? searchGithubIssues(search, { fetch: deps.fetch })
+          ? item.track === "customers" ? searchGithubRepos(search, { fetch: deps.fetch, now: clock() }) : searchGithubIssues(search, { fetch: deps.fetch })
           : item.provider === "exa"
             ? searchExa(exaRequest(item, search, excludeDomains, individuals, state), { fetch: deps.fetch, apiKey: deps.exaApiKey })
             : searchWebSources({ ...search, tbs: timeFilter, excludeDomains }, { searchWeb: deps.searchWeb });
@@ -1077,7 +1106,7 @@ function selectForAssessment(deps: OpportunityDeps, state: OpportunityState) {
   let triagedOut = 0;
   for (const source of state.found ?? []) {
     const role = state.triaged?.[source.key];
-    const reason = role && role in TRIAGE_REJECTION ? TRIAGE_REJECTION[role as keyof typeof TRIAGE_REJECTION] : null;
+    const reason = triageRemoves(role, source) ? TRIAGE_REJECTION[role as keyof typeof TRIAGE_REJECTION] : null;
     if (reason) {
       triagedOut += 1;
       addRejected(state, reject(source, reason, "Screened out from its search result before reading."));
@@ -1172,11 +1201,11 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
   for (let index = 0; index < pending.length; index += width) {
     if (timeLeft(deps) < RESERVE_MS) break;
     // While Firecrawl cools down, wait in short slices: a throttle is not a failed page.
-    const cooling = firecrawlCooldownUntil - Date.now();
+    const cooling = firecrawlCooling(deps);
     if (cooling > 0) {
       if (timeLeft(deps) < Math.min(cooling, MAX_BACKOFF_MS) + RESERVE_MS) break;
       await sleep(Math.min(cooling, MAX_BACKOFF_MS));
-      if (firecrawlCooldownUntil > Date.now()) break;
+      if (firecrawlCooling(deps) > 0) break;
     }
     await Promise.all(pending.slice(index, index + width).map(read));
     if (throttled) break;
@@ -1206,7 +1235,8 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
  */
 async function checkRepositories(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<boolean> {
   state.repoChecks ??= {};
-  const github = (state.found ?? []).filter((source) => source.provider === "github" && source.meta.repository);
+  // Repository search results already carry the repository's facts (checked when found).
+  const github = (state.found ?? []).filter((source) => source.provider === "github" && source.meta.repository && !source.meta.repo);
   if (github.length === 0) return true;
   const now = (deps.clock ?? Date.now)();
   for (const source of github) {
@@ -1236,7 +1266,7 @@ async function checkRepositories(deps: OpportunityDeps, context: Context, state:
   const kept: FoundSource[] = [];
   let removed = 0;
   for (const source of state.found ?? []) {
-    const check = source.provider === "github" && source.meta.repository ? state.repoChecks[source.meta.repository] : null;
+    const check = source.provider === "github" && source.meta.repository && !source.meta.repo ? state.repoChecks[source.meta.repository] : null;
     if (!check) kept.push(source);
     else if (check.ok) {
       source.meta.repo = { stars: check.stars, checked: true };
@@ -1352,7 +1382,7 @@ async function enrichPeople(deps: OpportunityDeps, context: Context, state: Oppo
 
 /* ---------------------------------- finalise ------------------------------ */
 
-function finalise(deps: OpportunityDeps, context: Context, state: OpportunityState): OpportunityResearch {
+function finalise(deps: OpportunityDeps, context: Context, state: OpportunityState): { research: OpportunityResearch; pain: PainEvidence[] } {
   const limits = limitsFor(deps);
   const now = (deps.clock ?? Date.now)();
   const retrievedAt = new Date(now).toISOString();
@@ -1360,6 +1390,7 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
   const qualifyContext = { brief: context.brief, strategy, competitors: state.competitors ?? [], now, recencyDays: limits.recencyDays, retrievedAt };
 
   const opportunities: Opportunity[] = [];
+  const pain: PainEvidence[] = [];
   let assessed = 0;
   const assessedByTrack: Partial<Record<ResearchTrack, number>> = {};
   if (state.passNote) addLimitation(state, state.passNote);
@@ -1371,9 +1402,12 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
     }
     assessed += 1;
     assessedByTrack[source.track] = (assessedByTrack[source.track] ?? 0) + 1;
-    const outcome = qualify(source, raw && !("missing" in raw) ? raw : undefined, qualifyContext);
+    const assessment = raw && !("missing" in raw) ? raw : undefined;
+    const outcome = qualify(source, assessment, qualifyContext);
     if ("rejected" in outcome) addRejected(state, outcome.rejected);
     else opportunities.push(outcome.opportunity);
+    const problem = painEvidence(source, assessment, outcome, qualifyContext);
+    if (problem) pain.push(problem);
   }
   const { ranked, duplicates, overflow } = rankOpportunities(opportunities, limits.maxOpportunities);
   for (const item of duplicates) {
@@ -1443,7 +1477,7 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
     usage: state.usage as ResearchUsage,
     limitations: state.limitations ?? [],
   };
-  return opportunityResearchSchema.parse(research);
+  return { research: opportunityResearchSchema.parse(research), pain };
 }
 
 /* ----------------------------------------------------------------------------
@@ -1508,4 +1542,15 @@ export function toOpportunityView(run: ResearchRun): OpportunityView {
           ? { code: "invalid_output", title: "Research didn't finish", message: ERROR_CATALOG.invalid_output.message, retryable: true }
           : null,
   };
+}
+
+/**
+ * Evaluation only: profiles already-verified competitors with the real
+ * competitor step (reads, verification, one model call), for re-checking a
+ * live benchmark whose profiling failed. Spends through the normal caps.
+ */
+export async function profileCompetitorsForEval(deps: OpportunityDeps, analysisId: string, runKey: string, brief: ProductBrief, competitors: Competitor[]) {
+  const state = { competitors, usage: emptyUsage(), limitations: [] } as unknown as OpportunityState;
+  await competitorStep(deps, { analysisId, brief, runKey }, state);
+  return { competitors: state.competitors ?? [], limitations: state.limitations ?? [], usage: state.usage };
 }

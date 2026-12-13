@@ -190,6 +190,72 @@ export function normaliseGithubIssues(json: unknown): Partial[] {
 }
 
 /* ----------------------------------------------------------------------------
+ * GitHub repositories (developer-tool prospects)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Engineering teams show what they build in their organisation's public
+ * repositories. For developer tools, an organisation that maintains an
+ * active repository running the workflow (an AI agent with many tools, an
+ * email-sending service) is a plausible buyer, identified by the GitHub
+ * organisation itself. Only organisation-owned, active, non-fork,
+ * non-template repositories with some adoption are kept, one per
+ * organisation. The description is the organisation's own words.
+ */
+export async function searchGithubRepos(search: ProviderSearch, deps: ProviderDeps & { now?: number } = {}): Promise<FoundSource[]> {
+  const pushed = new Date((deps.now ?? Date.now()) - 180 * 86_400_000).toISOString().slice(0, 10);
+  const q = `${search.query.slice(0, 180)} pushed:>${pushed} stars:>=10 fork:false archived:false`;
+  const params = new URLSearchParams({ q, sort: "stars", order: "desc", per_page: String(Math.min(search.limit * 2, 30)) });
+  const token = getGithubToken();
+  const headers: Record<string, string> = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "FirstFold-research" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const json = await getJson(`https://api.github.com/search/repositories?${params}`, { headers }, search.timeoutMs, "GitHub repository search", deps.fetch ?? fetch);
+  return finish(normaliseGithubRepos(json).slice(0, search.limit), search);
+}
+
+export function normaliseGithubRepos(json: unknown): Partial[] {
+  const items = json && typeof json === "object" && Array.isArray((json as { items?: unknown }).items) ? (json as { items: unknown[] }).items : [];
+  const owners = new Set<string>();
+  return items.flatMap((item): Partial[] => {
+    if (!item || typeof item !== "object") return [];
+    const repo = item as Record<string, unknown>;
+    const owner = repo.owner && typeof repo.owner === "object" ? (repo.owner as Record<string, unknown>) : null;
+    const login = str(owner?.login);
+    const fullName = str(repo.full_name);
+    const description = (str(repo.description) ?? "").replace(/\s+/g, " ").trim();
+    if (!login || !fullName || owner?.type !== "Organization") return [];
+    if (repo.fork === true || repo.archived === true || repo.is_template === true || description.length < 20) return [];
+    if (EXERCISE_REPO.test(`${str(repo.name) ?? ""} ${description}`.replace(/[-_]/g, " "))) return [];
+    if (owners.has(login.toLowerCase())) return [];
+    owners.add(login.toLowerCase());
+    const url = canonicalUrl(`https://github.com/${fullName}`);
+    if (!url) return [];
+    const homepage = str(repo.homepage);
+    const topics = Array.isArray(repo.topics) ? repo.topics.filter((topic): topic is string => typeof topic === "string").slice(0, 8) : [];
+    return [
+      {
+        key: sourceKey(url),
+        provider: "github",
+        url,
+        title: `${fullName}: ${description}`.slice(0, 300),
+        snippet: description.slice(0, 300),
+        sourceType: "repository",
+        author: login,
+        publishedAt: isoOrNull(repo.pushed_at),
+        // Only the description is quotable: it is the organisation's own words.
+        body: `${fullName}\n\n${description}`.slice(0, 2_000),
+        context: topics.length ? `Repository topics: ${topics.join(", ")}` : null,
+        meta: {
+          repository: fullName,
+          repo: { stars: num(repo.stargazers_count) ?? 0, checked: true },
+          ...(homepage && /^https:\/\//i.test(homepage) ? { profiles: [{ kind: "website" as const, url: homepage.slice(0, 300), via: "provider_api" as const }] } : {}),
+        },
+      },
+    ];
+  });
+}
+
+/* ----------------------------------------------------------------------------
  * Web (Firecrawl)
  * ------------------------------------------------------------------------- */
 

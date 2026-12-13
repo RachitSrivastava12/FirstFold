@@ -19,7 +19,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/opport
       <>
         <WorkspaceHeader slug="opportunities" websiteUrl={snapshot.normalizedUrl} domain={snapshot.domain} />
         <div className="workspace-container py-7 sm:py-9">
-          <SignInPrompt next={`/analyse/${snapshot.id}/opportunities`} title="Sign in to find your customers" body="Customer research runs in your account, so results, saved prospects and refreshes stay with you on any device. Your website review stays public." />
+          <SignInPrompt next={`/analyse/${snapshot.id}/opportunities`} title="Sign in to find your customers" body="Customer research runs in your account, so results, saved prospects and research credits stay with you on any device. Your website review stays public." />
         </div>
       </>
     );

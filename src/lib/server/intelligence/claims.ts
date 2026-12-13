@@ -52,8 +52,14 @@ const ATTRIBUTED =
 const CTA_FUNCTION =
   /\b(?:cta|ctas|calls? to action|buttons?|links?|sign[- ]?up|signup|form)\b[^.]*\b(?:works?|working|functional|functions?|functioning|leads? (?:straight |directly )?to|takes (?:you|visitors|users) (?:straight |directly )?to|is broken|are broken|loads?)\b/i;
 
-function splitSentences(text: string): string[] {
-  return text.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)?.map((sentence) => sentence.trim()).filter(Boolean) ?? [];
+/**
+ * Splits at sentence ends only: punctuation followed by a space and a new
+ * sentence's first character. Lossless, so "Add a 'Why Ratel?' section",
+ * "(e.g., 'Free')", "ratel.sh" and "$9.99" stay whole. (An earlier pattern
+ * silently dropped any text before such punctuation.)
+ */
+export function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?]["'”’)]?)\s+(?=["'“‘(]?[A-Z0-9])/).map((sentence) => sentence.trim()).filter(Boolean);
 }
 
 export type GuardResult = { text: string; changed: boolean; dropped: string[] };

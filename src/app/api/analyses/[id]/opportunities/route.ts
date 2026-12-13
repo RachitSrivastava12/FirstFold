@@ -53,7 +53,7 @@ export async function POST(request: Request, route: RouteContext<"/api/analyses/
       if (refreshing || !existing || existing.status === "failed") {
         if (existing?.status === "failed") await refundResearch(id, owner);
         const access = await claimResearch(id, owner, refreshing);
-        if (access === "exhausted") throw new AppError("upgrade_required", refreshing ? "You've used your ten research refreshes." : "Explorer includes one research run. Founder Pass adds five workspaces, each with a run, plus ten refreshes.");
+        if (access === "exhausted") throw new AppError("upgrade_required", refreshing ? "You've used all your research credits. Your existing results stay available." : "Explorer includes one free research run. Founder Pass adds five workspaces, each with an included run, plus ten research credits.");
         if (access === "cooldown") throw new AppError("refresh_cooldown");
         if (access === "locked") throw new AppError("workspace_locked");
         if (access === "denied") throw new AppError("forbidden", "The analysis isn't finished");

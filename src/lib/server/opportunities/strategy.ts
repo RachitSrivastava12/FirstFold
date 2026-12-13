@@ -116,7 +116,7 @@ function basePolicy(archetype: ProductArchetype, developerAudience: boolean): Om
       return {
         firecrawl_web: { tracks: ["customers", "demand", "distribution"], reason: "Company sites show who builds on infrastructure like this; developer forums and directories are on the open web." },
         hackernews: { tracks: ["demand"], reason: "Engineers ask for and compare infrastructure on Hacker News." },
-        github: { tracks: ["demand", "distribution"], reason: "Open issues asking to integrate a provider show demand and integration openings. Issues about building the feature itself are excluded." },
+        github: { tracks: ["customers", "demand", "distribution"], reason: "Organisations' own active repositories show engineering teams running the workflow (named prospects); open issues asking to integrate a provider show demand and integration openings. Issues about building the feature itself are excluded." },
       };
     case "business_saas":
       return {
@@ -164,7 +164,8 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
   const allowed = (provider: SourceProvider, track: ResearchTrack) => policy[provider].tracks.includes(track);
   // Web searches are the scarce paid resource: split by what matters most for this kind of product.
   const webShare: Record<ProductArchetype, Record<ResearchTrack, number>> = {
-    developer_infrastructure: { customers: 0.35, demand: 0.35, distribution: 0.3 },
+    // Named prospects are the product's core: the Ratel run gave customers 3 of 20 searches and found none.
+    developer_infrastructure: { customers: 0.5, demand: 0.25, distribution: 0.25 },
     business_saas: { customers: 0.45, demand: 0.3, distribution: 0.25 },
     local_business: { customers: 0.5, demand: 0.2, distribution: 0.3 },
     consumer_app: { customers: 0.3, demand: 0.4, distribution: 0.3 },
@@ -187,11 +188,13 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
     remaining -= 1;
   }
   const web = (track: ResearchTrack) => allocated[tracks.indexOf(track)];
-  const githubTracks = policy.github.tracks;
+  const githubTracks = policy.github.tracks.filter((track) => track !== "customers");
+  // Developer tools: two free repository searches for named prospects (their results need no look-up).
+  const githubCustomers = allowed("github", "customers") && limits.githubSearches >= 5 ? 2 : 0;
   // GitHub searches and repository look-ups share one request pool. Keep at least one
   // search, and hold back look-ups so every GitHub result can be checked before it counts.
-  const repoHold = githubTracks.length > 0 && limits.githubSearches >= 2 ? Math.min(limits.repoChecks ?? 0, limits.githubSearches - 1) : 0;
-  const githubPool = limits.githubSearches - repoHold;
+  const repoHold = githubTracks.length > 0 && limits.githubSearches >= 2 ? Math.max(0, Math.min(limits.repoChecks ?? 0, limits.githubSearches - 1 - githubCustomers)) : 0;
+  const githubPool = limits.githubSearches - repoHold - githubCustomers;
   // Exa replaces web searches one for one (so the search count never grows), on the
   // tracks its policy allows, filling the most important track first and keeping at
   // least one web search in a track that has two or more, in case Exa fails.
@@ -214,11 +217,13 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
     exaLeft -= take;
   }
   return {
-    customers: { firecrawl_web: web("customers") - exaFor.customers, exa: exaFor.customers, hackernews: 0, github: 0 },
+    // Repository search is free; two queries cover the segments without crowding out issue searches.
+    customers: { firecrawl_web: web("customers") - exaFor.customers, exa: exaFor.customers, hackernews: 0, github: githubCustomers },
     demand: {
       firecrawl_web: web("demand") - exaFor.demand,
       exa: exaFor.demand,
-      hackernews: allowed("hackernews", "demand") ? (archetype === "developer_infrastructure" ? limits.hnSearches : Math.min(3, limits.hnSearches)) : 0,
+      // Keyword search on Hacker News mostly returns launches and off-topic comments (8 searches, 0 results for Ratel); a few are enough.
+      hackernews: allowed("hackernews", "demand") ? Math.min(archetype === "developer_infrastructure" ? 4 : 3, limits.hnSearches) : 0,
       github: allowed("github", "demand") && githubPool > 0 ? Math.ceil(githubPool / githubTracks.length) : 0,
     },
     distribution: {

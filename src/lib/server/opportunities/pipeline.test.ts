@@ -59,6 +59,13 @@ describe("offline evaluation on labelled fixtures", () => {
     expect(result.competitors.map((item) => item.name)).toEqual(["Shortbird"]);
   });
 
+  // Live SendURL benchmark 2026-12-13: one 429 on a competitor homepage left every competitor unprofiled.
+  it("waits out a rate limit on a competitor read instead of dropping every profile", async () => {
+    const { world, result } = await runOfflineEvaluation(LINKWELL, { throttleOnce: ["https://shortbird.example/"] });
+    expect(world.calls.scrape.filter((url) => url === "https://shortbird.example/").length).toBeGreaterThanOrEqual(2);
+    expect(result.competitors.find((item) => item.name === "Shortbird")?.profile).toBeTruthy();
+  });
+
   it("reports metrics that reconcile with the result", async () => {
     const { result } = await runOfflineEvaluation(LINKWELL, { limits: { secondPassSearches: 0 } });
     const { metrics } = result;
@@ -479,7 +486,8 @@ describe("access and safety", () => {
     expect(filters.some((value) => value !== undefined)).toBe(true);
     // Opaque pages are retried without the filter while the search budget lasts; retries are budgeted searches.
     const filtered = filters.filter((value) => value !== undefined).length;
-    const opaque = result.rejected.filter((item) => item.reason === "opaque_redirect").length;
+    // Only demand searches carry the time filter; the customers fixture has its own redirect.
+    const opaque = result.rejected.filter((item) => item.reason === "opaque_redirect" && item.track === "demand").length;
     expect(opaque).toBeLessThan(filtered);
     expect(result.usage.firecrawlSearches).toBe(filters.length);
   });

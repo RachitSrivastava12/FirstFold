@@ -48,7 +48,7 @@ export function DeleteAccount() {
   return (
     <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4">
       <p className="text-sm text-red-900">
-        This permanently deletes your account, every workspace, analysis, research result and saved prospect. It can’t be undone. Unused refreshes are lost. Payment records are kept without your name or email; Dodo Payments keeps its own billing records.
+        This permanently deletes your account, every workspace, analysis, research result and saved prospect. It can’t be undone. Unused research credits are lost. Payment records are kept without your name or email; Dodo Payments keeps its own billing records.
       </p>
       <label htmlFor="delete-confirm" className="block text-sm font-semibold text-red-900">Type <span className="font-mono">delete</span> to confirm</label>
       <input id="delete-confirm" value={typed} onChange={(event) => setTyped(event.target.value)} className="min-h-11 w-full max-w-xs rounded-full border border-red-300 bg-white px-4" autoComplete="off" />

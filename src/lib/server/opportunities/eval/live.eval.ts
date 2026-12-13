@@ -1,8 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, it } from "vitest";
 import { LABEL_TEXT, REJECTION_LABELS, RESEARCH_TRACKS, TRACK_LABELS, type OpportunityResearch } from "@/lib/intelligence/opportunities";
 import { DEFAULT_METER_PRICES, installMeter, type LedgerEntry, type Meter, type MeterCaps } from "@/lib/server/opportunities/eval/meter";
-import { runOpportunityResearchToCompletion, toOpportunityView } from "@/lib/server/opportunities/pipeline";
+import { buildProductBrief } from "@/lib/server/opportunities/brief";
+import { profileCompetitorsForEval, runOpportunityResearchToCompletion, toOpportunityView } from "@/lib/server/opportunities/pipeline";
 import { advanceAnalysis } from "@/lib/server/pipeline/service";
 import { MemoryAnalysisStore } from "@/lib/server/store/memory";
 import { resolveSafeWebsite } from "@/lib/server/url-safety";
@@ -60,8 +61,9 @@ const COMMERCIAL_CRITERIA = [
  * 20 free HN profile look-ups, $0.70 hard stop per run. Website analysis reads
  * (8) are metered separately.
  */
-const FINAL_CAPS = { firecrawlSearches: 12, hnRequests: 8, githubRequests: 5, researchReads: 32, analysisReads: 8, modelRequests: 20, firecrawlCredits: 80, exaRequests: 4, hnProfileRequests: 20, budgetUsd: 0.7 };
-const FINAL_RESEARCH = { webSearches: 12, hnSearches: 8, githubSearches: 5, scrapes: 32, sourcesAssessed: 56, exaSearches: 4, repoChecks: 2, competitorChecks: 5, pricingReads: 4 };
+// GitHub is free: 8 searches plus 4 repository checks (the engine's defaults since 2026-12-13).
+const FINAL_CAPS = { firecrawlSearches: 12, hnRequests: 8, githubRequests: 12, researchReads: 32, analysisReads: 8, modelRequests: 20, firecrawlCredits: 80, exaRequests: 4, hnProfileRequests: 20, budgetUsd: 0.7 };
+const FINAL_RESEARCH = { webSearches: 12, hnSearches: 8, githubSearches: 8, scrapes: 32, sourcesAssessed: 56, exaSearches: 4, repoChecks: 4, competitorChecks: 5, pricingReads: 4 };
 const PROSPECT_CRITERIA = [
   "Customer and demand results name a real person or organisation, verified on the cited page; nobody is invented.",
   "Every profile link was published by the prospect (own site, own platform page, or own HN profile); none is guessed.",
@@ -81,6 +83,14 @@ const BENCHMARKS: Record<string, Benchmark> = {
     caps: FINAL_CAPS,
     research: FINAL_RESEARCH,
     engineeringCriteria: [...ENGINEERING_CRITERIA, ...PROSPECT_CRITERIA, "Strategy classifies it as business SaaS (developer audience allowed); no GitHub demand queries are planned."],
+    commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
+  },
+  ratel: {
+    url: "https://ratel.sh",
+    why: "Developer infrastructure for AI agents. Production found 0 results in every category; checks the rebalanced developer budget, GitHub organisations, engineering posts and pain evidence.",
+    caps: FINAL_CAPS,
+    research: FINAL_RESEARCH,
+    engineeringCriteria: [...ENGINEERING_CRITERIA, ...PROSPECT_CRITERIA, "Strategy classifies it as developer infrastructure; customers get the largest share of searches."],
     commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
   },
   trenchers: {
@@ -119,16 +129,42 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
     if (!benchmark) throw new Error(`Set EVAL_BENCHMARK to one of: ${Object.keys(BENCHMARKS).join(", ")}.`);
     // Homepage + map + 6 subpages = 8 analysis reads. A retry beyond that is refused by the meter.
     process.env.WEBSITE_MAX_SUBPAGES = "6";
-    const caps = { ...benchmark.caps, prices: DEFAULT_METER_PRICES };
+    // A retry passes what is left of the product's approved ceiling; it can only lower the cap.
+    const remaining = Number(process.env.EVAL_BUDGET_USD);
+    const budgetUsd = Number.isFinite(remaining) && remaining > 0 ? Math.min(remaining, benchmark.caps.budgetUsd) : benchmark.caps.budgetUsd;
+    const caps = { ...benchmark.caps, budgetUsd, prices: DEFAULT_METER_PRICES };
     // Every limit, the money ceiling included, is in force before the first request.
     const meter = installMeter(caps);
     const started = Date.now();
     mkdirSync(".eval-output", { recursive: true });
     const checkpointPath = `.eval-output/${name}-${new Date().toISOString().replace(/[:.]/g, "-")}.checkpoint.json`;
 
+    // First-minute timeline: when each piece of founder-visible information became available.
+    const timeline: Record<string, number> = {};
+    const mark = (key: string) => { if (timeline[key] === undefined) timeline[key] = Date.now() - started; };
+    let watch: { store: MemoryAnalysisStore; id: string; owner: string } | null = null;
+    const observe = async () => {
+      if (!watch) return;
+      const record = await watch.store.getForOwner(watch.id, watch.owner).catch(() => null);
+      for (const stage of record?.stages ?? []) if (stage.status === "completed") mark(`stage:${stage.stage}`);
+      const intelligence = await watch.store.getIntelligence(watch.id).catch(() => null);
+      if (intelligence?.profile) mark("productUnderstanding");
+      if (intelligence?.website?.fixes.length) mark("websiteFix");
+      if (intelligence?.customers?.segments?.length) mark("customerSegments");
+      const run = await watch.store.getResearch(watch.id, "opportunities").catch(() => null);
+      if (run) {
+        const view = toOpportunityView(run);
+        if (view.live?.strategy) mark("researchStrategy");
+        if ((view.live?.competitors ?? []).length) mark("firstVerifiedCompetitor");
+        if (view.progress.sourcesAssessed > 0) mark("firstSourceAssessed");
+      }
+    };
+
     const checkpoint = () => {
+      void observe();
       writeFileSync(checkpointPath, JSON.stringify({
         benchmark: name,
+        timeline,
         elapsedMs: Date.now() - started,
         meter: {
           totals: meter.totals(),
@@ -145,9 +181,17 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
       const store = new MemoryAnalysisStore();
       const owner = "a".repeat(64);
       const { id } = await store.createOrReuse({ ownerHash: owner, submittedUrl: benchmark.url, normalizedUrl: website.url, domain: website.hostname, dedupeWindowSeconds: 0 });
+      watch = { store, id, owner };
 
+      // Competitor-only retry: reuse the product profile an earlier run of this benchmark saved, and search nothing.
+      const reuse = process.env.EVAL_REUSE_PROFILE;
+      if (reuse) {
+        const saved = JSON.parse(readFileSync(reuse, "utf8"));
+        if (saved.benchmark?.url !== benchmark.url || !saved.profile) throw new Error(`${reuse} is not a saved run of ${benchmark.url}`);
+        await store.saveProfile(id, { profile: saved.profile, website: saved.website ?? null, usage: { provider: "gemini", model: "reused", promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: null, attempts: 0 }, schemaVersion: 3 });
+      }
       meter.setPhase("analysis");
-      for (let index = 0; index < 6; index += 1) {
+      for (let index = 0; !reuse && index < 6; index += 1) {
         const response = await advanceAnalysis({ store, budgetMs: 55_000 }, id, owner);
         if (response.analysis.status === "completed" || response.analysis.status === "failed") break;
       }
@@ -157,7 +201,8 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
 
       meter.setPhase("research");
       const modelLeft = caps.modelRequests - meter.totals().modelRequests;
-      const limits = { ...benchmark.research, llmCalls: Math.max(3, modelLeft), hardBudgetUsd: caps.budgetUsd };
+      const competitorsOnly = reuse ? { webSearches: 0, hnSearches: 0, githubSearches: 0, exaSearches: 0, repoChecks: 0 } : {};
+      const limits = { ...benchmark.research, ...competitorsOnly, llmCalls: Math.max(3, modelLeft), hardBudgetUsd: Math.max(0, caps.budgetUsd - meter.totals().estimatedUsd) };
       const researchStarted = Date.now();
       const run = await runOpportunityResearchToCompletion({ store, limits, bypassCache: true }, id, owner);
       const view = toOpportunityView(run!);
@@ -167,7 +212,8 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
       mkdirSync(".eval-output", { recursive: true });
       const base = `.eval-output/${name}-${stamp}`;
       const totals = meter.totals();
-      writeFileSync(`${base}.json`, JSON.stringify({ benchmark, analysisMs, researchMs, totalMs: Date.now() - started, limits, meter: { totals, refusals: meter.refusals, ledger: meter.ledger }, profile: intelligence.profile, view }, null, 2));
+      await observe();
+      writeFileSync(`${base}.json`, JSON.stringify({ benchmark, timeline, analysisMs, researchMs, totalMs: Date.now() - started, limits, meter: { totals, refusals: meter.refusals, ledger: meter.ledger }, profile: intelligence.profile, website: intelligence.website, customers: intelligence.customers, view }, null, 2));
       if (view.result) writeFileSync(`${base}.md`, liveReport(benchmark, view.result, { analysisMs, researchMs, totals, refusals: meter.refusals, ledger: meter.ledger }));
       console.log(`Report: ${base}.md\nData:   ${base}.json\nMeter: ${JSON.stringify(totals)}\nRefusals: ${meter.refusals.length}`);
       if (!view.result) throw new Error(`Research failed: ${JSON.stringify(view.error)}`);
@@ -178,6 +224,34 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
       } finally {
         meter.restore();
       }
+    }
+  });
+
+  // Re-profiles the competitors a saved run verified, when that run's profiling failed (approved retries only).
+  it.skipIf(!process.env.EVAL_COMPETITORS_FROM)("re-profiles a saved run's competitors within the remaining budget", async () => {
+    process.loadEnvFile?.(".env.local");
+    const from = process.env.EVAL_COMPETITORS_FROM!;
+    const saved = JSON.parse(readFileSync(from, "utf8"));
+    const remaining = Number(process.env.EVAL_BUDGET_USD);
+    if (!(remaining > 0 && remaining <= 0.7)) throw new Error("Set EVAL_BUDGET_USD to what is left of the approved ceiling.");
+    const meter = installMeter({ ...FINAL_CAPS, firecrawlSearches: 0, exaRequests: 0, hnRequests: 0, githubRequests: 0, researchReads: 10, modelRequests: 2, budgetUsd: remaining, prices: DEFAULT_METER_PRICES });
+    const started = Date.now();
+    try {
+      const store = new MemoryAnalysisStore();
+      const owner = "b".repeat(64);
+      const website = await resolveSafeWebsite(saved.benchmark.url);
+      const { id } = await store.createOrReuse({ ownerHash: owner, submittedUrl: saved.benchmark.url, normalizedUrl: website.url, domain: website.hostname, dedupeWindowSeconds: 0 });
+      await store.startResearch(id, "opportunities");
+      const runKey = (await store.getResearch(id, "opportunities"))!.runId!;
+      meter.setPhase("research");
+      const brief = buildProductBrief({ domain: website.hostname, profile: saved.profile, customers: null, founder: null });
+      const competitors = saved.view.result.competitors.map((item: Record<string, unknown>) => ({ ...item, profile: undefined }));
+      const out = await profileCompetitorsForEval({ store, bypassCache: true, limits: { ...FINAL_RESEARCH, llmCalls: 2, hardBudgetUsd: remaining } }, id, runKey, brief, competitors);
+      const base = from.replace(/\.json$/, "") + "-competitors";
+      writeFileSync(`${base}.json`, JSON.stringify({ from, ms: Date.now() - started, meter: { totals: meter.totals(), refusals: meter.refusals, ledger: meter.ledger }, ...out }, null, 2));
+      console.log(`Competitors: ${base}.json\nMeter: ${JSON.stringify(meter.totals())}`);
+    } finally {
+      meter.restore();
     }
   });
 });

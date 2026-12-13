@@ -62,13 +62,16 @@ TRACK customers — find NAMED buyers on pages they control: businesses whose ow
 - One query per segment hypothesis (angle segment_workflow, give its segmentId); with spare quota, a second query per segment with different words. When given an exa quota, use exa for the segments first and web for the rest.
 - Businesses: write the words that business would use on its own services, about or case-study page: the business type plus the workflow. Example for a link-tracking product: "digital marketing agency multi-client campaign reporting services". A job-listing query is also good when hiring for the workflow is likely: "hiring growth marketer manage campaign links agency".
 - Individuals (segments describing people): write the words a person uses on their own blog or site in the first person. Example for a trading tool: "my solana memecoin trading journal weekly trade review". Never a question.
+- Developer tools (product type developer_infrastructure): engineering teams show the workflow in their own engineering blog posts ("how we built our support agent with tool calling") and job listings. Write customers queries in those words, e.g. "how we built our AI agent tool calling engineering blog" or "senior engineer build LLM agents tool calling hiring".
+- Provider github on the customers track (only when given a quota): 3 to 6 keywords describing what an organisation's own repository does when it runs the workflow, e.g. "customer support agent tool calling" or "transactional email notifications service". Never the product category.
 - Never write a question, never name the product category ("url shortener") or a competitor, and never use words like best, guide, tips, how to, software or tools: those find vendors, blogs and listicles instead of businesses.
 - Provider exa (only when given an exa quota): describe the page in one sentence. For a business, as its own homepage would read: "a digital marketing agency that runs paid campaigns and monthly reporting for retail clients". For an individual, as their own page would read: "a personal blog where a crypto trader reviews their Solana memecoin trades each week".
 
 TRACK demand — find PEOPLE ASKING for a solution right now.
 - Provider exa (only when given an exa demand quota): describe the discussion page itself in one sentence, as it would read. Example for a trading tool: "a forum thread where crypto traders complain their sniping bot executes too slowly and ask what to use instead".
 - explicit_evaluation: "looking for a tool to …", "any recommendations for …", "what do you use for …".
-- alternative_seeking: "alternative to <known competitor>". competitor_dissatisfaction: a complaint about <known competitor>; name only competitors listed.
+- alternative_seeking: "alternative to <known competitor>", on Hacker News or exa only (web search returns unreadable redirect links for this phrasing). competitor_dissatisfaction: a complaint about <known competitor>; name only competitors listed.
+- Search the underlying problem in the words of someone hitting it ("agent keeps calling the wrong tool", "tool schemas use too much context"), not the product category: forum threads and first-person write-ups of the problem are pain evidence even when nobody asks for a product.
 - technical_requirement / explicit_evaluation on GitHub: only for developer products; issue titles where a project is choosing or integrating a provider of this kind ("choose email provider").
 - Hacker News: 2 to 5 keywords that would appear in such a comment.
 
@@ -111,6 +114,8 @@ Return JSON matching the schema.`;
 const PROVIDER_ID: Record<(typeof PROVIDER_CHOICES)[number], SourceProvider> = { web: "firecrawl_web", exa: "exa", hackernews: "hackernews", github: "github" };
 
 const WORD_LIMITS: Record<SourceProvider, [number, number]> = { hackernews: [1, 6], github: [2, 8], firecrawl_web: [3, 14], exa: [5, 24] };
+/** GitHub's repository search needs every keyword to match, so long queries find nothing. */
+const GITHUB_REPO_WORDS: [number, number] = [2, 6];
 
 /** Round-up, tutorial and comparison phrasing finds articles about tools, not people or businesses. */
 export const ARTICLE_QUERY = /\b(?:best|top \d+|what is|tutorial|guide to|how to build|list of|vs|versus|review|reviews|comparison|ranking)\b/i;
@@ -133,6 +138,10 @@ export function cleanQuery(raw: string): string {
 
 /** Template queries for verified competitors, so switching research doesn't depend on the model. */
 export function competitorTemplates(competitors: Competitor[], policy: SourcePolicy): PlannedQuery[] {
+  // Web search answers "alternative to <competitor>" with encoded redirect links to
+  // listicles (26 of 26 unreadable across the SendURL and Ratel runs), so the web
+  // template is used only when no structured source can ask the question instead.
+  const webTemplate = !webAlternativeUseful(policy);
   return competitors
     .filter((item) => item.kind === "direct" || item.basis === "founder")
     .slice(0, 2)
@@ -140,8 +149,13 @@ export function competitorTemplates(competitors: Competitor[], policy: SourcePol
       ...(policy.hackernews.tracks.includes("demand")
         ? [{ track: "demand" as const, angle: "alternative_seeking" as const, provider: "hackernews" as const, query: `${item.name} alternative`, segment: null, rationale: `People asking for an alternative to ${item.name}.` }]
         : []),
-      { track: "demand", angle: "alternative_seeking", provider: "firecrawl_web", query: `looking for an alternative to ${item.name}`, segment: null, rationale: `Posts asking how to replace ${item.name}.` },
+      ...(webTemplate ? [{ track: "demand" as const, angle: "alternative_seeking" as const, provider: "firecrawl_web" as const, query: `looking for an alternative to ${item.name}`, segment: null, rationale: `Posts asking how to replace ${item.name}.` }] : []),
     ]);
+}
+
+/** Web "alternative to X" searches are worth their cost only when neither Hacker News nor Exa can look for switching posts. */
+function webAlternativeUseful(policy: SourcePolicy): boolean {
+  return policy.hackernews.tracks.includes("demand") || policy.exa.tracks.includes("demand");
 }
 
 /**
@@ -205,7 +219,7 @@ export function validatePlan(
     const query = cleanQuery(item.query);
     const normal = normalizeForMatch(query);
     const words = query.split(" ").filter(Boolean).length;
-    const [minWords, maxWords] = WORD_LIMITS[item.provider];
+    const [minWords, maxWords] = item.provider === "github" && item.track === "customers" ? GITHUB_REPO_WORDS : WORD_LIMITS[item.provider];
     if (words < minWords || words > maxWords || query.length > 200) continue;
     if (banned.some((name) => normal.includes(name))) continue;
     if (ARTICLE_QUERY.test(query)) continue;
@@ -216,6 +230,8 @@ export function validatePlan(
       if (!item.segment || !segmentIds.has(item.segment)) continue;
     }
     if ((item.angle === "competitor_dissatisfaction" || item.angle === "alternative_seeking") && !competitorNames.some((name) => normal.includes(name))) continue;
+    // See competitorTemplates: these come back as unreadable redirects when a better source exists.
+    if (item.provider === "firecrawl_web" && item.angle === "alternative_seeking" && webAlternativeUseful(policy)) continue;
     // GitHub demand: issues asking which provider to use, or stating an integration requirement. Never complaints.
     if (item.provider === "github" && item.track === "demand" && item.angle !== "technical_requirement" && item.angle !== "explicit_evaluation") continue;
     if (item.provider === "github" && item.track === "distribution" && item.angle !== "open_source_integration") continue;

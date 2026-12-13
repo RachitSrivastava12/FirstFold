@@ -94,7 +94,7 @@ describe("adaptive strategy and source policy", () => {
     const business = sourcePolicy("business_saas", false);
     const local = sourcePolicy("local_business", false);
     const consumer = sourcePolicy("consumer_app", false);
-    expect(dev.github.tracks).toEqual(["demand", "distribution"]);
+    expect(dev.github.tracks).toEqual(["customers", "demand", "distribution"]);
     expect(business.hackernews.tracks).toEqual([]);
     expect(business.github.tracks).toEqual([]);
     expect(local.hackernews.tracks).toEqual([]);
@@ -148,8 +148,14 @@ describe("research planning", () => {
 
   it("adds switching templates for verified competitors and drops switching queries without one", () => {
     const out = plan([{ track: "demand", angle: "alternative_seeking", provider: "web", query: "alternative to some unknown tool" }]);
-    expect(out.map((item) => item.query)).toEqual(expect.arrayContaining(["Shortbird alternative", "looking for an alternative to Shortbird"]));
+    expect(out.map((item) => item.query)).toEqual(expect.arrayContaining(["Shortbird alternative"]));
     expect(out.some((item) => item.query.includes("unknown"))).toBe(false);
+  });
+
+  it("never spends a web search on 'alternative to X' when Hacker News or Exa can ask instead", () => {
+    // Production: every web result for this phrasing was an unreadable redirect to a listicle.
+    const out = plan([{ track: "demand", angle: "alternative_seeking", provider: "web", query: "looking for an alternative to Shortbird" }]);
+    expect(out.some((item) => item.provider === "firecrawl_web" && item.angle === "alternative_seeking")).toBe(false);
   });
 
   it("never plans GitHub demand searches for a business product, or queries naming the product", () => {
@@ -479,7 +485,7 @@ describe("budget", () => {
   it("states the maximum cost of a run under default limits", () => {
     const max = maximumRunCost();
     // 12 searches × 2 credits + 30 prospect page reads + 8 competitor reads (their own allowance)
-    expect(max.credits).toBe(62);
+    expect(max.credits).toBe(63);
     expect(max.usd).toBeLessThan(0.7);
     expect(max.hardBudgetUsd).toBe(0.7);
   });

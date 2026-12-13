@@ -41,7 +41,7 @@ const plans: Plan[] = [
     lead: "Everything in Free, plus",
     features: [
       "Five workspaces, each with one included research run",
-      "Ten refreshes shared across workspaces (one per workspace a day)",
+      "Ten research credits for fresh research, shared across workspaces",
       "Every qualified prospect from your research",
       "Competitor capabilities and published pricing, quoted from their pages",
       "Every pain point, market gap and experiment",
@@ -109,7 +109,7 @@ export function Pricing() {
           eyebrow="Pricing"
           align="center"
           title="Start free. Pay once when you need the full picture."
-          description="Founder Pass is $19 once: five workspaces and ten refreshes. No subscription."
+          description="Founder Pass is $19 once: five workspaces, each with its first research run included, plus ten research credits. No subscription."
         />
 
         <div className="relative mx-auto mt-14 grid max-w-4xl gap-5 md:grid-cols-2">

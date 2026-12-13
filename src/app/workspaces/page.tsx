@@ -4,12 +4,13 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowUpRight, Lock, Plus } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
+import { WorkspaceListSkeleton } from "@/components/workspace/workspace-list-skeleton";
 import { SignOutButton } from "@/components/auth/account-actions";
 import { requireAccountOwner, isSignedIn } from "@/lib/server/http";
 import { entitlement, listWorkspaces, workspaceLimit } from "@/lib/server/product-store";
-import { formatDate } from "@/lib/workspace/format";
+import { credits, formatDate } from "@/lib/workspace/format";
 
-export const metadata: Metadata = { title: "Your workspaces · FirstFold", robots: { index: false } };
+export const metadata: Metadata = { title: "Your workspaces", robots: { index: false } };
 
 export default function WorkspacesPage({ searchParams }: PageProps<"/workspaces">) {
   return (
@@ -18,12 +19,12 @@ export default function WorkspacesPage({ searchParams }: PageProps<"/workspaces"
         <div className="page-container flex h-16 items-center justify-between gap-4">
           <Link href="/" className="-m-1 rounded-lg p-1" aria-label="FirstFold home"><Logo /></Link>
           <nav aria-label="Account" className="flex items-center gap-4 text-sm font-semibold">
-            <Link href="/account" className="underline decoration-sun decoration-2 underline-offset-4">Account</Link>
+            <Link href="/account" className="inline-flex min-h-10 items-center underline decoration-sun decoration-2 underline-offset-4">Account</Link>
           </nav>
         </div>
       </header>
       <main id="main" className="page-container max-w-4xl py-10 sm:py-14">
-        <Suspense fallback={<p className="text-sm text-muted">Loading your workspaces…</p>}>
+        <Suspense fallback={<WorkspaceListSkeleton />}>
           <Workspaces searchParams={searchParams} />
         </Suspense>
       </main>
@@ -48,12 +49,12 @@ async function Workspaces({ searchParams }: Pick<PageProps<"/workspaces">, "sear
           <h1 className="font-display text-3xl font-bold tracking-tight">Workspaces</h1>
           <p className="mt-1 text-sm text-muted">
             {access.founderPass ? "Founder Pass" : "Explorer"} · {Math.min(live.length, limit)} of {limit} {limit === 1 ? "workspace" : "workspaces"} in use
-            {access.founderPass ? ` · ${access.refreshesRemaining} ${access.refreshesRemaining === 1 ? "refresh" : "refreshes"} left` : ""}
+            {access.founderPass ? ` · ${credits(access.refreshesRemaining)} available` : ""}
           </p>
         </div>
-        <Link href="/#start" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-ink px-4 text-sm font-bold text-cream hover:bg-ink/85">
+        <Link href="/new" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-ink px-4 text-sm font-bold text-cream hover:bg-ink/85">
           <Plus aria-hidden="true" className="size-4" />
-          Analyse a website
+          Analyse another website
         </Link>
       </div>
 
@@ -68,6 +69,7 @@ async function Workspaces({ searchParams }: Pick<PageProps<"/workspaces">, "sear
         <div className="rounded-2xl border border-dashed border-sand-deep p-8 text-center">
           <p className="font-display text-xl font-bold">No workspaces yet</p>
           <p className="mt-1 text-sm text-muted">Analyse your product’s website to create your first workspace.</p>
+          <Link href="/new" className="mt-4 inline-flex min-h-11 items-center rounded-full bg-ink px-5 text-sm font-bold text-cream">Analyse a website</Link>
         </div>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2">
@@ -87,7 +89,7 @@ async function Workspaces({ searchParams }: Pick<PageProps<"/workspaces">, "sear
                 </p>
               </div>
               {item.latestAnalysisId && (
-                <Link href={`/analyse/${item.latestAnalysisId}/overview`} className="mt-4 inline-flex items-center gap-1 text-sm font-bold underline decoration-sun decoration-2 underline-offset-4">
+                <Link href={`/analyse/${item.latestAnalysisId}/overview`} className="mt-3 inline-flex min-h-10 items-center gap-1 text-sm font-bold underline decoration-sun decoration-2 underline-offset-4">
                   Open workspace <ArrowUpRight aria-hidden="true" className="size-4" />
                 </Link>
               )}

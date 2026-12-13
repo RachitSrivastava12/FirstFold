@@ -101,7 +101,7 @@ export type Relationship = (typeof RELATIONSHIPS)[number];
 export const SOURCE_PROVIDERS = ["firecrawl_web", "exa", "hackernews", "github"] as const;
 export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
 
-export const SOURCE_TYPES = ["forum_comment", "forum_post", "issue", "web_page"] as const;
+export const SOURCE_TYPES = ["forum_comment", "forum_post", "issue", "web_page", "repository"] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 
 /** Only actions a founder can realistically and appropriately take. "Research further" is not one. */
@@ -367,7 +367,18 @@ export const experimentSchema = z.object({
 });
 export type Experiment = z.infer<typeof experimentSchema>;
 
+/** The single most useful next move, written from cited findings (absent in older results). */
+export const primaryMoveSchema = z.object({
+  /** Short imperative headline, e.g. "Validate campaign tracking with marketing agencies". */
+  title: z.string().min(1).max(90),
+  /** One sentence: why, from this research. No invented numbers. */
+  why: z.string().max(240),
+  supports: z.array(z.string().max(200)).min(1).max(4),
+});
+export type PrimaryMove = z.infer<typeof primaryMoveSchema>;
+
 export const marketSchema = z.object({
+  primaryMove: primaryMoveSchema.nullable().optional(),
   painPoints: z.array(painPointSchema).max(6),
   gaps: z.array(marketGapSchema).max(4),
   experiments: z.array(experimentSchema).max(3),
@@ -454,7 +465,7 @@ export const opportunitySchema = z.object({
     kind: z.enum(["person", "company", "project", "community", "publication", "directory", "platform"]),
     url: httpUrl.nullable(),
     /** How we know who this is. */
-    identity: z.enum(["handle", "named_on_own_site", "domain_only", "channel_page"]),
+    identity: z.enum(["handle", "named_on_own_site", "domain_only", "channel_page", "named_on_listing"]),
   }),
   /** The problem (demand), the workflow (customers) or the channel (distribution), paraphrased. */
   summary: z.string().min(1).max(400),

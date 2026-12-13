@@ -39,7 +39,33 @@ const DOCUMENT_PATH = /\.(?:pdf|docx?|pptx?|xlsx?)$/i;
 /** Pages that invite submissions are channels, not buyers. */
 export const CHANNEL_PAGE = /\b(?:submit (?:your|a) (?:tool|product|app|startup|site|listing)|add your (?:tool|product|app|startup|listing)|list your (?:tool|product|app|business)|get listed|sponsor (?:this|our|the) newsletter|advertise (?:with|in) (?:us|our)|become a partner|partner program|app marketplace|integrations? directory)\b/i;
 const SHOW_HN = /^show hn\b/i;
-const ASKING = /\b(?:looking for|recommend|recommendations?|suggestions?|alternative|anyone (?:know|use|tried)|what (?:do|are) (?:you|people|folks) us(?:e|ing)|any (?:good )?(?:tool|service|app|api)|is there (?:a|an|any)|need (?:a|an)|switch(?:ing)? from|frustrat|fed up|annoy|broken|expensive)\b/i;
+const ASKING = /\b(?:looking for|recommend|recommendations?|suggestions?|alternative|anyone (?:know|use|tried)|what (?:do|are) (?:you|people|folks) us(?:e|ing)|what(?:'s| is) the best|which (?:\w+ ){0,2}(?:should|do|to)|how (?:do|can|should) (?:i|we|you)|any (?:good )?(?:tool|service|app|api)|is there (?:a|an|any)|need (?:a|an)|switch(?:ing)? from|frustrat|fed up|annoy|broken|expensive|struggl|keeps? (?:failing|breaking))\b|\?/i;
+/** A title phrased as someone's own question ("Which link tracker should we use?"), not a roundup. */
+const ASKING_TITLE = /\?\s*$|\b(?:looking for|any (?:good )?(?:tool|service|app|api)s?|anyone (?:know|use|tried)|is there (?:a|an|any)|what (?:do|are) (?:you|people|folks) us(?:e|ing)|recommendations? for|help (?:me )?(?:choose|pick))\b/i;
+
+/**
+ * Forum and Q&A threads: a title like "How to get tool calls to pick one
+ * tool" is someone's question there, not a how-to article. Recognised by
+ * host or path, so it works for any community software.
+ */
+const DISCUSSION_HOST = /^(?:community|forum|forums|discuss|discussion|discourse|talk|answers|support-community|devforum|devforums)\.|(?:^|\.)(?:stackoverflow\.com|stackexchange\.com|serverfault\.com|superuser\.com|warriorforum\.com|indiehackers\.com|lemmy\.[a-z.]+|news\.ycombinator\.com|lobste\.rs|devforums\.com)$/i;
+const DISCUSSION_PATH = /\/(?:t|threads?|topics?|discussions?|questions?|forums?|community|viewtopic(?:\.php)?|showthread(?:\.php)?|posts?\/\d+)(?:[/.?]|$)/i;
+
+export function isDiscussionPage(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, "");
+    if (DISCUSSION_HOST.test(host)) return true;
+    // A discussion path on a site that isn't a known publisher (blogs use /posts/ too, so only numbered posts count).
+    return DISCUSSION_PATH.test(parsed.pathname) && !MEDIA_HOST.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** A company's own engineering write-up ("How we built…", /engineering/…): its own work, in its own words. */
+const ENGINEERING_POST_PATH = /\/(?:engineering|eng|tech|tech-blog|engineering-blog|dev-blog|devblog)(?:\/|$)/i;
+const OWN_WORK_TITLE = /\b(?:how we|we built|we(?:'re| are) building|we moved|we migrated|we scaled|our (?:journey|approach|stack|architecture|agents?|platform|system|pipeline)|lessons (?:from|learned)|behind the scenes|under the hood|inside (?:our|the)|building (?:our|an?|the))\b/i;
 const BUSINESS_MARKERS = /\b(?:our (?:clients?|team|services|work|agency|customers)|we (?:help|work with|manage|run|build|provide|offer)|case stud(?:y|ies)|services|agency|for clients|about us)\b/i;
 
 function domainOf(source: FoundSource): string {
@@ -93,6 +119,11 @@ function productNouns(strategy: ResearchStrategy): string[] {
   });
 }
 
+/** Products bought by engineering teams (developer tools, or business software with a developer audience the strategy chose). */
+export function developerBuyers(context: Pick<ScreenContext, "strategy">): boolean {
+  return context.strategy.archetype === "developer_infrastructure";
+}
+
 /** Products bought by individuals: prospects are people found through their own public writing. */
 export function individualBuyers(strategy: ResearchStrategy): boolean {
   return strategy.archetype === "prosumer_tool" || strategy.archetype === "consumer_app";
@@ -123,13 +154,19 @@ export function screenCandidate(source: FoundSource, context: ScreenContext): Re
     // For individual buyers, a person's own post (on their site or a publishing platform) is the evidence.
     const individuals = source.track === "customers" && individualBuyers(strategy);
     const ownPost = individuals && (isPublishingPlatform(source.url) || !MEDIA_HOST.test(domain));
-    if ((MEDIA_HOST.test(domain) && !ownPost) || DOCUMENT_PATH.test(path)) return rejection(source, "generic_article", "A video, publisher or document, not a person or company with the problem.");
+    const discussion = isDiscussionPage(source.url);
+    // A forum on a publisher's subdomain (community.hubspot.com) is a forum, not the publisher.
+    const mediaHost = MEDIA_HOST.test(domain) && !(discussion && source.track !== "customers");
+    if ((mediaHost && !ownPost) || DOCUMENT_PATH.test(path)) return rejection(source, "generic_article", "A video, publisher or document, not a person or company with the problem.");
     if (source.track === "customers") {
-      if (LISTICLE_TITLE.test(title) || (ARTICLE_PATH.test(path) && !individuals)) return rejection(source, "generic_article", "An article or guide, not a business describing its own work.");
+      // Developer tools are bought by engineering teams, whose own engineering posts are the best evidence of the workflow.
+      const engineeringPost = developerBuyers(context) && !LISTICLE_TITLE.test(title) && (ENGINEERING_POST_PATH.test(path) || OWN_WORK_TITLE.test(title));
+      if (LISTICLE_TITLE.test(title) || (ARTICLE_PATH.test(path) && !individuals && !engineeringPost)) return rejection(source, "generic_article", "An article or guide, not a business describing its own work.");
       if (CHANNEL_PAGE.test(meta)) return rejection(source, "channel_not_customer", "A page inviting submissions: a channel, not a buyer.");
       if (namesCategory(title, strategy)) return rejection(source, "competitor_marketing", "The page title names the product category: likely a vendor.");
     }
-    if (source.track === "demand" && LISTICLE_TITLE.test(title) && !ASKING.test(meta)) return rejection(source, "generic_article", "A list or comparison article, not someone asking.");
+    // A forum thread is someone's own question or report, whatever its title says.
+    if (source.track === "demand" && !discussion && LISTICLE_TITLE.test(title) && !ASKING_TITLE.test(title)) return rejection(source, "generic_article", "A list or comparison article, not someone asking.");
     if (source.track === "distribution" && LISTICLE_TITLE.test(title) && !CHANNEL_PAGE.test(meta)) return rejection(source, "generic_article", "An article listing channels, not a channel.");
   }
 
@@ -146,6 +183,8 @@ export function screenCandidate(source: FoundSource, context: ScreenContext): Re
     const own = normalizeForMatch(brief.name).replace(/\s+/g, " ");
     if (own.length >= 3 && repo.split(" ").includes(own)) return rejection(source, "self_reference", "The product's own repository");
     if (source.meta.state === "closed") return rejection(source, "resolved", "The issue is closed");
+    // An organisation's repository on the customers track: a vendor's own SDK or a tool in the category is a competitor.
+    if (source.sourceType === "repository" && namesCategory(`${source.title ?? ""} ${source.snippet}`, strategy)) return rejection(source, "competitor_marketing", "The repository describes a product in this category.");
     // A repository named after the category is building one.
     if (namesCategory(repo, strategy) || productNouns(strategy).some((noun) => repo.split(" ").includes(noun))) {
       return rejection(source, "builds_competitor", `${source.meta.repository} appears to be a ${strategy.categoryTerms[0] ?? "competing"} project.`);
@@ -170,6 +209,7 @@ export function priority(source: FoundSource, context: ScreenContext): number {
   let score = Math.min(source.hits, 3);
   if (source.track === "demand") {
     if (ASKING.test(source.body?.slice(0, 1_500) ?? meta)) score += 4;
+    if (needsPageRead(source.provider) && isDiscussionPage(source.url)) score += 2;
     const age = ageInDays(source.publishedAt, context.now);
     if (age !== null) score += age <= 30 ? 3 : age <= 90 ? 2 : age <= 180 ? 1 : 0;
     if (source.provider === "github" && source.angle !== "technical_requirement") score -= 2;

@@ -32,12 +32,28 @@ export const triageSchema = z.object({
       role: z
         .enum(TRIAGE_ROLES)
         .describe(
-          "fits_track: plausibly what the track wants (customers: a business describing its own work; demand: a person or team asking or complaining; distribution: a channel with an audience). competitor_or_vendor: sells a similar product. builds_own_solution: building such a product or feature themselves. article_or_list: a guide, list, news or tutorial. channel_not_customer: a directory or listing site found while looking for customers. unrelated: different topic.",
+          "fits_track: plausibly what the track wants (customers: a business describing its own work; demand: a person or team asking or complaining; distribution: a channel with an audience). competitor_or_vendor: sells a similar product. builds_own_solution: building such a product or feature themselves. article_or_list: a guide, list, news or tutorial. channel_not_customer: a directory or listing site on the customers or demand track (on the distribution track a channel is fits_track). unrelated: different topic.",
         ),
     }),
   ),
 });
 export type TriageOutput = z.infer<typeof triageSchema>;
+
+/**
+ * Whether a triage verdict removes a candidate. Two verdicts are ignored
+ * because production runs showed the cheap model misapplying them:
+ * - "channel_not_customer" on the distribution track: a channel is exactly
+ *   what that track wants (Ratel lost TLDR's and AI Tinkerers' sponsor pages).
+ * - "unrelated" on Exa company results: Exa found them by meaning and the
+ *   line has no snippet, so the title alone can't show they're unrelated.
+ * Everything kept is still read, assessed and verified in full.
+ */
+export function triageRemoves(role: string | undefined, source: Pick<FoundSource, "track" | "provider">): boolean {
+  if (!role || !(role in TRIAGE_REJECTION)) return false;
+  if (role === "channel_not_customer" && source.track === "distribution") return false;
+  if (role === "unrelated" && source.provider === "exa" && source.track === "customers") return false;
+  return true;
+}
 
 export const TRIAGE_REJECTION: Record<Exclude<(typeof TRIAGE_ROLES)[number], "fits_track">, RejectionReason> = {
   competitor_or_vendor: "competitor_marketing",

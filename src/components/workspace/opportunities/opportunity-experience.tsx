@@ -1,19 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Bookmark, BookmarkCheck, ChevronDown, Download, Search } from "lucide-react";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { BuyerModelPicker } from "@/components/workspace/opportunities/buyer-model";
 import { OpportunityDrawer } from "@/components/workspace/opportunities/opportunity-drawer";
 import { ResearchProgress } from "@/components/workspace/opportunities/research-progress";
-import { strategyBuyerModel, LABEL_TEXT, type Opportunity, type OpportunityResearch } from "@/lib/intelligence/opportunities";
+import { strategyBuyerModel, type Opportunity, type OpportunityResearch } from "@/lib/intelligence/opportunities";
 import { opportunitiesCsv } from "@/lib/opportunities-csv";
 import type { OpportunityPayload } from "@/lib/server/opportunity-access";
-import { CATEGORY_HINTS, CATEGORY_LABELS, categoryOf, countBy, emptyReason, visibleCategories, type Category } from "@/lib/workspace/opportunity-categories";
+import { CATEGORY_HINTS, CATEGORY_LABELS, categoryOf, countBy, emptyReason, fitAndIntent, nextStep, visibleCategories, type Category } from "@/lib/workspace/opportunity-categories";
 import { researchAllowance } from "@/lib/workspace/allowance";
+import { credits, formatAvailableAt } from "@/lib/workspace/format";
 import { cn } from "@/lib/utils";
-import { BasisBadge, ProfileLinks } from "@/components/workspace/opportunities/prospect-identity";
 
 export type WebsiteHints = {
   productName: string;
@@ -134,7 +134,7 @@ export function OpportunityExperience({
       {error && <p role="alert" className="rounded-xl border border-coral/40 bg-white p-4 text-sm text-coral">{error}</p>}
 
       {result && !running && (
-        <RefreshBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} refreshesRemaining={entitlement.refreshesRemaining} busy={busy} onRefresh={() => void post("refresh")} />
+        <CreditBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} creditsLeft={entitlement.refreshesRemaining} busy={busy} onRun={() => void post("refresh")} />
       )}
 
       {result && (
@@ -145,6 +145,7 @@ export function OpportunityExperience({
           hidden={restricted.opportunities}
           saved={saved}
           onOpen={setSelected}
+          onSaved={(id) => setSaved((current) => new Set(current).add(id))}
         />
       )}
 
@@ -179,7 +180,7 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
         <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-sand-deep pt-5">
           {allowance.canStart ? (
             <button type="button" disabled={busy} onClick={onStart} className="rounded-full bg-ink px-6 py-3 text-sm font-bold text-cream transition-transform active:scale-[0.98] disabled:opacity-50">
-              {busy ? "Starting research…" : "Start research"}
+              {busy ? "Starting research…" : entitlement.founderPass ? "Start included research" : "Start free research"}
             </button>
           ) : allowance.locked ? (
             entitlement.founderPass ? null : <UpgradeButton analysisId={analysisId} label="Unlock 5 workspaces · $19" />
@@ -192,8 +193,8 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
                 ? "This workspace is locked: you’re using all five Founder Pass workspaces. It stays readable."
                 : "This workspace is locked: Explorer includes one workspace. It stays readable."
               : allowance.canStart
-                ? "Included with this workspace. Takes a few minutes and continues on our servers if you close the tab."
-                : "Explorer’s included research run was used in another workspace. Founder Pass includes one run in each of five workspaces."}{" "}
+                ? "Your first research run is included with this workspace and uses no credits. It takes a few minutes, shows findings as they’re verified, and keeps running if you close the tab."
+                : "Explorer’s free research run was used in another workspace. Founder Pass includes one run in each of five workspaces, plus ten research credits."}{" "}
             {allowance.canStart && "A run that fails is returned automatically."}
           </p>
         </div>
@@ -217,24 +218,26 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
   );
 }
 
-function RefreshBar({ analysisId, allowance, founderPass, refreshesRemaining, busy, onRefresh }: { analysisId: string; allowance: ReturnType<typeof researchAllowance>; founderPass: boolean; refreshesRemaining: number; busy: boolean; onRefresh: () => void }) {
-  const when = allowance.refreshAt ? new Date(allowance.refreshAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
+const noSubscription = () => () => {};
+
+function CreditBar({ analysisId, allowance, founderPass, creditsLeft, busy, onRun }: { analysisId: string; allowance: ReturnType<typeof researchAllowance>; founderPass: boolean; creditsLeft: number; busy: boolean; onRun: () => void }) {
+  // Times are formatted after mount: they depend on the reader's clock and time zone.
+  const when = useSyncExternalStore(noSubscription, () => (allowance.refreshAt ? formatAvailableAt(allowance.refreshAt) : null), () => null);
+  const message = allowance.locked
+    ? "This workspace is locked, so new research can’t run here. Results stay readable."
+    : !founderPass
+      ? "Want fresher results later? Founder Pass adds ten research credits: one credit runs new research for a workspace."
+      : creditsLeft === 0
+        ? "No research credits left. These results stay here."
+        : allowance.refreshAt
+          ? `New research available ${when ?? "within 24 hours"}. ${credits(creditsLeft)} available.`
+          : `${credits(creditsLeft)} available. Reading, switching workspaces and exporting are always free.`;
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sand-deep bg-white px-4 py-3 text-sm">
-      <p className="text-muted">
-        {allowance.locked
-          ? "This workspace is locked, so it can’t be refreshed. Results stay readable."
-          : !founderPass
-            ? "Refreshes re-run research with new sources. They come with Founder Pass."
-            : refreshesRemaining === 0
-              ? "No refreshes left."
-              : when
-                ? `Next refresh available ${when}. ${refreshesRemaining} left.`
-                : `${refreshesRemaining} ${refreshesRemaining === 1 ? "refresh" : "refreshes"} left · one per workspace every 24 hours.`}
-      </p>
+      <p className="text-muted">{message}</p>
       {allowance.canRefresh ? (
-        <button type="button" disabled={busy} onClick={onRefresh} className="rounded-full border-2 border-ink px-4 py-1.5 text-sm font-bold hover:bg-sand disabled:opacity-50">
-          {busy ? "Starting…" : "Refresh research · uses 1"}
+        <button type="button" disabled={busy} onClick={onRun} className="min-h-10 rounded-full border-2 border-ink px-4 text-sm font-bold hover:bg-sand disabled:opacity-50">
+          {busy ? "Starting…" : "Run new research · Uses 1 credit"}
         </button>
       ) : !founderPass && !allowance.locked ? (
         <UpgradeButton analysisId={analysisId} label="Founder Pass · $19" />
@@ -243,7 +246,7 @@ function RefreshBar({ analysisId, allowance, founderPass, refreshesRemaining, bu
   );
 }
 
-function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { analysisId: string; result: OpportunityResearch; founderPass: boolean; hidden: number; saved: Set<string>; onOpen: (item: Opportunity) => void }) {
+function Results({ analysisId, result, founderPass, hidden, saved, onOpen, onSaved }: { analysisId: string; result: OpportunityResearch; founderPass: boolean; hidden: number; saved: Set<string>; onOpen: (item: Opportunity) => void; onSaved: (id: string) => void }) {
   const archetype = result.strategy.archetype;
   const categories = visibleCategories(result);
   const counts = countBy(result.opportunities);
@@ -256,10 +259,10 @@ function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { a
         <div className="max-w-2xl">
           <p className="font-mono text-xs tracking-wider text-scribble uppercase">Research complete · {new Date(result.generatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</p>
           <h2 className="mt-2 font-display text-3xl leading-tight font-bold tracking-tight">
-            {result.opportunities.length + hidden ? `${result.opportunities.length + hidden} ${result.opportunities.length + hidden === 1 ? "opportunity" : "opportunities"} worth a founder’s time` : "No opportunity met the evidence bar"}
+            {result.opportunities.length + hidden ? `${result.opportunities.length + hidden} ${result.opportunities.length + hidden === 1 ? "lead" : "leads"} worth a look` : "No lead met the evidence bar this time"}
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-muted">
-            Buyer model: <strong className="text-ink">{strategyBuyerModel(result.strategy)}</strong> · Buyer: {result.strategy.buyer}. {result.metrics.queries} searches, {result.metrics.candidatesDiscovered} sources found, {result.metrics.assessed} read in full and verified.
+            <strong className="text-ink">{strategyBuyerModel(result.strategy)}</strong> · Buyer: {result.strategy.buyer}. Checked {result.metrics.candidatesDiscovered} sources from {result.metrics.queries} searches; {result.metrics.assessed} read in full.
           </p>
         </div>
         {founderPass && result.opportunities.length > 0 && (
@@ -303,14 +306,15 @@ function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { a
 
       {items.length ? (
         <div className="grid gap-4 xl:grid-cols-2">
-          {items.map((item) => <OpportunityCard key={item.id} item={item} saved={saved.has(item.id)} onOpen={() => onOpen(item)} />)}
+          {items.map((item) => <OpportunityCard key={item.id} analysisId={analysisId} item={item} saved={saved.has(item.id)} onOpen={() => onOpen(item)} onSaved={() => onSaved(item.id)} />)}
         </div>
       ) : (
         <div className="flex gap-4 rounded-xl border border-dashed border-sand-deep bg-white/60 p-6">
           <Search aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-scribble" />
           <div>
-            <h3 className="font-display text-lg font-bold">Nothing to act on here yet</h3>
+            <h3 className="font-display text-lg font-bold">Nothing strong enough to recommend here yet</h3>
             <p className="mt-1 max-w-xl text-sm text-muted">{emptyReason(category, archetype)}</p>
+            <p className="mt-2 max-w-xl text-sm text-muted">This is a sample of public sources, not proof that no {category === "customers" ? "buyers" : category === "demand" ? "demand" : "channels"} exist. Next: start from the experiments in Market Intelligence, which build on what this research did find.</p>
           </div>
         </div>
       )}
@@ -319,7 +323,7 @@ function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { a
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-ink p-5 text-cream sm:p-6">
           <div className="max-w-xl">
             <p className="font-display text-xl font-bold">{hidden} more verified {hidden === 1 ? "opportunity" : "opportunities"} from this research</p>
-            <p className="mt-1 text-sm text-cream/70">Founder Pass opens every result with its evidence and draft, full competitor pricing, market gaps, CSV export, five workspaces and ten refreshes. $19 once.</p>
+            <p className="mt-1 text-sm text-cream/70">Founder Pass opens every result with its evidence and draft, full competitor pricing, market gaps, CSV export, five workspaces and ten research credits. $19 once.</p>
           </div>
           <UpgradeButton analysisId={analysisId} label="See all results · $19" tone="light" />
         </div>
@@ -347,42 +351,62 @@ function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { a
   );
 }
 
-function OpportunityCard({ item, saved, onOpen }: { item: Opportunity; saved: boolean; onOpen: () => void }) {
+function OpportunityCard({ analysisId, item, saved, onOpen, onSaved }: { analysisId: string; item: Opportunity; saved: boolean; onOpen: () => void; onSaved: () => void }) {
   const evidence = item.evidence[0];
-  const date = evidence?.publishedAt ? new Date(evidence.publishedAt).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : null;
-  const intent = item.track === "demand" ? (item.demand?.buyingIntent === "stated" ? "Buying intent stated" : "Buying intent not stated") : item.track === "customers" ? "No buying intent shown" : null;
+  const { fit, intent, tone } = fitAndIntent(item);
+  const [saving, setSaving] = useState<"idle" | "saving" | "error">("idle");
+  const [note, setNote] = useState("");
+  const why = item.account?.workflow ?? item.summary;
+
+  async function quickSave() {
+    setSaving("saving");
+    setNote("");
+    const response = await fetch(`/api/analyses/${analysisId}/tracker`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ opportunityId: item.id, status: "saved", notes: "", draft: item.messageDraft ?? "" }),
+    }).catch(() => null);
+    if (response?.ok) {
+      setSaving("idle");
+      onSaved();
+      return;
+    }
+    const body = await response?.json().catch(() => null);
+    setSaving("error");
+    setNote(body?.error?.message ?? "Couldn’t save. Try again.");
+  }
+
   return (
-    <article className="group flex flex-col border border-sand-deep bg-white p-5 shadow-tile transition-[border-color,transform] duration-200 hover:-translate-y-0.5 hover:border-ink/30 sm:p-6">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-full bg-sun-soft px-2.5 py-1 font-bold">{LABEL_TEXT[item.label]}</span>
-        <span className="rounded-full border border-sand-deep px-2.5 py-1 font-semibold">{item.compatibility === "direct" ? "Direct product fit" : "Partial product fit"}</span>
-        {item.track !== "distribution" ? <BasisBadge item={item} /> : null}
-        {intent && item.track === "demand" && item.demand?.buyingIntent === "stated" && <span className="rounded-full border border-sand-deep px-2.5 py-1 text-muted">{intent}</span>}
-        {saved && <span className="ml-auto inline-flex items-center gap-1 font-semibold text-leaf"><BookmarkCheck aria-hidden="true" className="size-3.5" />Saved</span>}
+    <article className="flex flex-col border border-sand-deep bg-white p-5 shadow-tile transition-[border-color] duration-200 hover:border-ink/30 sm:p-6">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="font-display text-xl leading-snug font-bold break-words">{item.subject.name}</h3>
+          {item.prospect?.description && <p className="mt-0.5 line-clamp-1 text-sm text-muted">{item.prospect.description}</p>}
+        </div>
+        {saved && <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-leaf"><BookmarkCheck aria-hidden="true" className="size-3.5" />Saved</span>}
       </div>
-      <h3 className="mt-4 font-display text-xl leading-snug font-bold">{item.subject.name}</h3>
-      {item.prospect?.description && <p className="mt-0.5 text-sm text-muted">{item.prospect.description}</p>}
-      {item.prospect && item.prospect.people.length > 0 && (
-        <p className="mt-1 text-xs text-muted">Named on their site: {item.prospect.people.map((person) => (person.role ? `${person.name} (${person.role})` : person.name)).join(", ")}</p>
-      )}
-      <p className="mt-1.5 text-sm leading-relaxed">{item.summary}</p>
-      <ProfileLinks item={item} compact />
-      {evidence && (
-        <blockquote className="mt-4 border-l-2 border-sun pl-3 text-sm leading-relaxed text-muted">
-          <span className="line-clamp-3">“{evidence.excerpt}”</span>
-          <span className="mt-1 block text-xs text-faint">{hostOf(evidence.url)}{date ? ` · ${date}` : ""}</span>
-        </blockquote>
-      )}
-      <p className="mt-4 text-sm"><strong>Next:</strong> {item.action.summary}</p>
-      <div className="mt-auto flex items-center justify-between gap-3 pt-5">
-        <button type="button" onClick={onOpen} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-bold text-cream">
-          {saved ? <BookmarkCheck aria-hidden="true" className="size-4" /> : <Bookmark aria-hidden="true" className="size-4" />}
-          Evidence, draft & save
+      <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold">
+        <span className={cn("rounded-full px-2.5 py-1", tone === "asked" ? "bg-leaf-soft" : "bg-sun-soft")}>{fit}</span>
+        <span className="text-muted">{intent}</span>
+      </p>
+      <p className="mt-3 line-clamp-2 text-sm leading-relaxed"><span className="sr-only">Why they might need it: </span>{why}</p>
+      <p className="mt-3 border-l-2 border-sun pl-3 text-sm font-semibold leading-snug">{nextStep(item)}</p>
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
+        <button type="button" onClick={onOpen} className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-ink px-4 text-sm font-bold text-cream hover:bg-ink/85">
+          Evidence & draft
         </button>
-        <a href={evidence?.url ?? item.subject.url ?? "#"} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">
-          Original source <ArrowUpRight aria-hidden="true" className="size-3.5" />
-        </a>
+        {!saved && (
+          <button type="button" onClick={() => void quickSave()} disabled={saving === "saving"} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-ink/20 px-4 text-sm font-semibold hover:border-ink/50 disabled:opacity-60">
+            <Bookmark aria-hidden="true" className="size-4" />{saving === "saving" ? "Saving…" : "Save"}
+          </button>
+        )}
+        {evidence && (
+          <a href={evidence.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex min-h-10 items-center gap-1 text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">
+            {hostOf(evidence.url)} <ArrowUpRight aria-hidden="true" className="size-3.5" /><span className="sr-only">(opens the source in a new tab)</span>
+          </a>
+        )}
       </div>
+      {note && <p role="alert" className="mt-2 text-xs text-coral">{note}</p>}
     </article>
   );
 }

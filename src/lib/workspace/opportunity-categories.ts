@@ -75,3 +75,35 @@ export function stageStatus(phase: string, stage: (typeof RESEARCH_STAGES)[numbe
   if (indexes.includes(current)) return "active";
   return "pending";
 }
+
+/** Generic steps stored by research made before steps were prospect-specific. */
+const LEGACY_STEPS = new Set([
+  "Check that the published route accepts product suggestions, then ask whether this workflow is a current problem.",
+  "Find an appropriate business contact route and check whether this workflow is a current problem.",
+]);
+
+/** The next step to show; older results get a shorter wording of their generic step. */
+export function nextStep(item: Pick<Opportunity, "action">): string {
+  if (!LEGACY_STEPS.has(item.action.summary)) return item.action.summary;
+  return item.action.summary.startsWith("Find") ? "Find a contact route on their site, then ask how they handle this today." : "Ask how they handle this workflow today, using the contact route on their site.";
+}
+
+/**
+ * Fit and intent in plain words, kept apart: how well they match, and what
+ * (if anything) they asked for. Never implies a fit is buying intent.
+ */
+export function fitAndIntent(item: Opportunity): { fit: string; intent: string; tone: "asked" | "fit" | "channel" } {
+  if (item.track === "customers") {
+    return { fit: item.label === "strong_fit" ? "Strong fit" : "Plausible fit", intent: "Hasn’t asked for this", tone: "fit" };
+  }
+  if (item.track === "demand") {
+    const competitor = item.demand?.competitor;
+    const signal = item.demand?.signal;
+    const asked = signal === "explicit_evaluation" ? "Asking for a solution"
+      : signal === "alternative_seeking" ? (competitor ? `Wants an alternative to ${competitor}` : "Looking for an alternative")
+      : signal === "competitor_dissatisfaction" ? (competitor ? `Unhappy with ${competitor}` : "Unhappy with a current tool")
+      : "Described the problem";
+    return { fit: item.compatibility === "direct" ? "Direct fit" : "Partial fit", intent: item.demand?.buyingIntent === "stated" ? `${asked} · mentions budget` : asked, tone: "asked" };
+  }
+  return { fit: item.label === "ready_to_pursue" ? "Clear way in" : "Check the rules first", intent: categoryOf(item) === "communities" ? "Community, not a buyer" : "Channel, not a buyer", tone: "channel" };
+}

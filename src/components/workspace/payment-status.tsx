@@ -60,10 +60,10 @@ export function PaymentStatus({ analysisId, paymentId }: { analysisId: string; p
   const text: Record<State, string> = {
     checking: "Checking your payment with Dodo Payments…",
     pending: "Payment received by checkout. Waiting for Dodo Payments to confirm it; Founder Pass unlocks as soon as it does.",
-    confirmed: `Founder Pass is active${refreshes === null ? "" : ` · ${refreshes} ${refreshes === 1 ? "refresh" : "refreshes"} available`}. Every result is now unlocked, with five workspaces.`,
+    confirmed: `Founder Pass is active${refreshes === null ? "" : ` · ${refreshes} research ${refreshes === 1 ? "credit" : "credits"} available`}. Every result is now unlocked, with five workspaces.`,
     failed: "The payment didn't complete, so Founder Pass wasn't activated. You can try again from any upgrade button.",
     unverified: `We couldn't match this payment to your workspace, so nothing was unlocked. If you were charged, contact us with payment ID ${paymentId ?? "from your receipt"}.`,
-    delayed: "Your payment hasn't been confirmed yet. It will unlock automatically once Dodo Payments confirms it; refresh this page in a few minutes.",
+    delayed: "Your payment hasn't been confirmed yet. It will unlock automatically once Dodo Payments confirms it; reload this page in a few minutes.",
   };
   const tone = state === "confirmed" ? "border-leaf bg-leaf-soft" : state === "failed" || state === "unverified" ? "border-coral/50 bg-white" : "border-sun bg-sun-soft";
   return <div role="status" aria-live="polite" className={`rounded-xl border p-4 text-sm ${tone}`}>{text[state]}</div>;

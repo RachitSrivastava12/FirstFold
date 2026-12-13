@@ -50,7 +50,7 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
 
         <div className="mt-auto flex flex-col gap-3 border-t border-sand-deep/70 p-4">
           <Link
-            href="/#start"
+            href={`/new?from=${encodeURIComponent(`/analyse/${snapshot.id}`)}`}
             className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-ink/15 bg-white px-4 text-sm font-semibold text-ink transition-[border-color,transform] duration-200 hover:border-ink/40 active:scale-[0.98]"
           >
             <Plus aria-hidden="true" className="size-4" />
@@ -84,9 +84,9 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
                 {name !== snapshot.domain ? <span className="text-muted"> · {snapshot.domain}</span> : null}
               </p>
             </div>
-            <Link href="/workspaces" className="shrink-0 text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Workspaces</Link>
+            <Link href="/workspaces" className="inline-flex min-h-10 shrink-0 items-center text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Workspaces</Link>
             <Link
-              href="/#start"
+              href={`/new?from=${encodeURIComponent(`/analyse/${snapshot.id}`)}`}
               aria-label="Analyse another website"
               className="flex size-10 shrink-0 items-center justify-center rounded-full border border-ink/15 bg-white text-ink transition-colors hover:border-ink/40"
             >

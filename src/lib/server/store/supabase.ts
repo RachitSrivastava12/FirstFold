@@ -8,6 +8,7 @@ import {
   websiteAssessmentSchema,
   type CustomerInsights,
   type LlmUsage,
+  type WebsiteAssessment,
 } from "@/lib/intelligence/schema";
 import { coverageSchema, type Coverage } from "@/lib/intelligence/coverage";
 import { heroSchema } from "@/lib/intelligence/hero";
@@ -509,6 +510,26 @@ export class SupabaseAnalysisStore implements AnalysisStore {
   }
 }
 
+/** Text that starts mid-sentence: left behind by a splitter bug fixed on 2026-12-13. */
+const FRAGMENT = /^\s*['"’”,;:)\]]/;
+
+/**
+ * Reviews stored before that fix can hold fragments such as "' section
+ * highlighting…". Show the intact fields instead: a fragment problem is
+ * hidden, and a fragment suggestion falls back to the fix's title.
+ */
+export function repairFragments(website: WebsiteAssessment): WebsiteAssessment {
+  return {
+    ...website,
+    fixes: website.fixes.map((fix) => ({
+      ...fix,
+      problem: FRAGMENT.test(fix.problem) ? "" : fix.problem,
+      suggestion: FRAGMENT.test(fix.suggestion) ? `${fix.title.replace(/[.\s]+$/, "")}.` : fix.suggestion,
+      whyItMatters: FRAGMENT.test(fix.whyItMatters) ? "" : fix.whyItMatters,
+    })),
+  };
+}
+
 /**
  * Re-validates stored JSON on read: a document is only rendered if it still
  * matches the current schema (which accepts every earlier version's shape).
@@ -522,7 +543,7 @@ export function parseIntelligence(
   const customers = customerInsightsSchema.safeParse(row.customer_insights);
   return {
     profile: profile.success ? profile.data : null,
-    website: website.success ? website.data : null,
+    website: website.success ? repairFragments(website.data) : null,
     customers: customers.success ? customers.data : null,
   };
 }

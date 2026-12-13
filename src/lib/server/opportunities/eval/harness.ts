@@ -31,6 +31,8 @@ export type WorldOptions = {
   exa?: boolean;
   /** Exa responds with this HTTP status instead of results. */
   exaStatus?: number;
+  /** The first read of each of these URLs is rate limited (429) by Firecrawl. */
+  throttleOnce?: string[];
 };
 
 export type World = {
@@ -48,6 +50,8 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
   const store = new MemoryAnalysisStore(() => new Date(EVAL_NOW));
   const calls: World["calls"] = { llm: {}, hn: 0, github: 0, web: 0, scrape: [], exa: [] };
   let failuresLeft = options.modelFailures ?? 0;
+  const throttled = new Set(options.throttleOnce ?? []);
+  let virtualNow = EVAL_NOW;
 
   const llm = async <T,>(request: StructuredRequest<T>): Promise<StructuredResult<T>> => {
     calls.llm[request.name] = (calls.llm[request.name] ?? 0) + 1;
@@ -109,6 +113,10 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
   };
   const scrape = async (request: ScrapeOptions): Promise<ScrapedPage> => {
     calls.scrape.push(request.url);
+    if (throttled.has(request.url)) {
+      throttled.delete(request.url);
+      throw new AppError("provider_busy", "Firecrawl rate limited (429)", { retryAfterSeconds: 5 });
+    }
     const page = fixture.pages[request.url];
     if (!page || page === "error") throw new AppError("extraction_failed", `scripted failure for ${request.url}`);
     return page;
@@ -124,8 +132,9 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
     assertSafeUrl: async (url) => {
       if (new URL(url).hostname === "internal.example") throw new AppError("unsafe_url", "private address");
     },
-    clock: () => EVAL_NOW,
-    sleep: async () => {},
+    clock: () => virtualNow,
+    // Waiting advances the scripted clock, so cooldowns expire without real time passing.
+    sleep: async (ms: number) => { virtualNow += ms; },
     log: () => {},
     limits: options.limits,
     exaApiKey: options.exa ? "scripted-exa-key" : undefined,

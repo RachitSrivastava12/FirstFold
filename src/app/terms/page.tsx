@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ContactLine, LegalPage, Section } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Terms of Service · FirstFold",
+  title: "Terms of Service",
   description: "The terms for using FirstFold: accounts, plans, the Founder Pass, research results and acceptable use.",
 };
 
@@ -34,18 +34,18 @@ export default function TermsPage() {
 
       <Section id="plans" title="Plans">
         <p><strong>Explorer</strong> (free): one workspace, one included research run, up to three qualified prospects shown per research, basic market intelligence, and up to three saved prospects.</p>
-        <p><strong>Founder Pass</strong> ($19, one-time payment): up to five workspaces with one included research run each; ten refreshes shared across your workspaces, at most one refresh per workspace every 24 hours; every research result and the full market intelligence; and saved prospects, drafts and CSV exports without the Explorer limits, subject to fair use.</p>
+        <p><strong>Founder Pass</strong> ($19, one-time payment): up to five workspaces with one included research run each; ten research credits shared across your workspaces, where one credit runs fresh research for an existing workspace, at most once per workspace every 24 hours (browsing, reloading, switching workspaces, viewing earlier research and exporting don’t use credits); every research result and the full market intelligence; and saved prospects, drafts and CSV exports without the Explorer limits, subject to fair use.</p>
         <ul>
           <li>A workspace is one website, grouped by its main domain. If you have more workspaces than your plan allows, the extra ones stay readable but locked: they can’t run research or save prospects until a slot is free.</li>
-          <li>A research run or refresh that fails is returned to your allowance automatically.</li>
-          <li>Founder Pass is a one-time purchase, not a subscription. Refreshes don’t expire while your account exists. They have no cash value and can’t be transferred.</li>
-          <li>Research credits bought before workspaces were introduced were converted one-for-one into refreshes.</li>
+          <li>A research run that fails is returned to your allowance automatically, including any credit it used.</li>
+          <li>Founder Pass is a one-time purchase, not a subscription. Research credits don’t expire while your account exists. They have no cash value and can’t be transferred.</li>
+          <li>Research credits bought before workspaces were introduced carried over one-for-one.</li>
         </ul>
       </Section>
 
       <Section id="payments" title="Payments and refunds">
         <p>Payments are processed by Dodo Payments, which acts as the merchant of record and handles tax and receipts. Its terms apply to the payment itself. Prices are shown before you pay.</p>
-        <p>To ask for a refund, contact us at <ContactLine /> with your receipt; this doesn’t affect any rights you have under consumer law. If a payment is refunded or charged back, we may remove the Founder Pass and the refreshes it added.</p>
+        <p>To ask for a refund, contact us at <ContactLine /> with your receipt; this doesn’t affect any rights you have under consumer law. If a payment is refunded or charged back, we may remove the Founder Pass and the research credits it added.</p>
       </Section>
 
       <Section id="results" title="Research results">
