@@ -64,7 +64,7 @@ export const FUTURE_MODULES: ReadonlyArray<{
   { id: "growth_roadmap", stage: "prepare_transformation", entitlement: "premium", summary: "A prioritised 30-day plan built from every stage above." },
 ];
 
-/** Premium entitlements will be checked here once Stripe is integrated. */
+/** Premium entitlements are enforced server-side in src/lib/server/opportunity-access.ts. */
 export interface EntitlementChecker {
   has(analysisId: string, entitlement: Entitlement): Promise<boolean>;
 }

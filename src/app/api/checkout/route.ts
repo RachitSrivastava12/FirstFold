@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { AppError } from "@/lib/server/app-error";
+import { AppError, toAppError } from "@/lib/server/app-error";
 import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } from "@/lib/server/http";
 import { entitlement } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
-import { createCheckout } from "@/lib/server/stripe";
+import { createFounderCheckout } from "@/lib/server/payments";
 
 export async function POST(request: Request) {
   try {
@@ -24,6 +24,17 @@ export async function POST(request: Request) {
     try { origin = site ? new URL(site).origin : new URL(request.url).origin; }
     catch { throw new AppError("config_missing", "NEXT_PUBLIC_SITE_URL must be a valid URL"); }
     if (process.env.NODE_ENV === "production" && !origin.startsWith("https://")) throw new AppError("config_missing", "Checkout redirects require HTTPS");
-    return json({ url: await createCheckout(owner, analysisId, origin) });
-  } catch (error) { return errorResponse(error); }
+    return json({ url: await createFounderCheckout(owner, analysisId, origin) });
+  } catch (error) {
+    const appError = toAppError(error);
+    if (appError.code === "config_missing") {
+      console.error("[checkout] not configured", appError.detail);
+      return Response.json({ error: { code: "config_missing", title: "Checkout isn't available yet", message: "Payments aren't set up on this server yet, so nothing was charged. Your results are still here." } }, { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+    if (appError.code === "extraction_failed") {
+      console.error("[checkout] provider error", appError.detail);
+      return Response.json({ error: { code: "provider_busy", title: "Checkout couldn't open", message: "The payment provider didn't respond, so nothing was charged. Try again in a moment." } }, { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+    return errorResponse(error);
+  }
 }

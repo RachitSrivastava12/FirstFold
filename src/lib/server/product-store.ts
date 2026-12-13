@@ -8,12 +8,20 @@ export type TrackerStatus = "saved" | "contacted" | "replied" | "conversation_bo
 export type TrackedOpportunity = { opportunityId: string; status: TrackerStatus; notes: string; draft: string; updatedAt: string };
 type Entitlement = { founderPass: boolean; credits: number; freeResearchUsed: boolean };
 
+export type PaymentMode = "test" | "live";
+export type CheckoutRecord = { checkoutSessionId: string; mode: PaymentMode; owner: string; analysisId: string; productId: string };
+export type VerifiedPayment = { paymentId: string; mode: PaymentMode; checkoutSessionId: string; owner: string; productId: string; amountCents: number; taxCents: number; currency: string };
+
 const memory = globalThis as typeof globalThis & { __ffProduct?: {
   entitlements: Map<string, Entitlement>;
   access: Map<string, string>;
   tracker: Map<string, TrackedOpportunity>;
+  checkouts: Map<string, CheckoutRecord>;
+  payments: Map<string, VerifiedPayment>;
 } };
-const local = memory.__ffProduct ??= { entitlements: new Map(), access: new Map(), tracker: new Map() };
+const local = memory.__ffProduct ??= { entitlements: new Map(), access: new Map(), tracker: new Map(), checkouts: new Map(), payments: new Map() };
+local.checkouts ??= new Map();
+local.payments ??= new Map();
 
 function db() {
   const config = getSupabaseConfig();
@@ -21,11 +29,6 @@ function db() {
 }
 function check(error: { message: string } | null, action: string) {
   if (error) throw new AppError("storage_failed", `${action}: ${error.message}`);
-}
-function requireDb() {
-  const client = db();
-  if (!client) throw new AppError("config_missing", "Persistent storage is required for checkout");
-  return client;
 }
 
 export async function entitlement(owner: string): Promise<Entitlement> {
@@ -47,10 +50,15 @@ export async function claimResearchAccess(analysisId: string, owner: string): Pr
   const key = `${owner}:${analysisId}`;
   if (local.access.has(key)) return "existing";
   const current = await entitlement(owner);
-  if (current.freeResearchUsed) return "exhausted";
-  local.entitlements.set(owner, { ...current, freeResearchUsed: true });
-  local.access.set(key, "free");
-  return "free";
+  if (!current.freeResearchUsed) {
+    local.entitlements.set(owner, { ...current, freeResearchUsed: true });
+    local.access.set(key, "free");
+    return "free";
+  }
+  if (current.credits <= 0) return "exhausted";
+  local.entitlements.set(owner, { ...current, credits: current.credits - 1 });
+  local.access.set(key, "credit");
+  return "credit";
 }
 
 export async function refundFailedResearch(analysisId: string, owner: string) {
@@ -60,19 +68,72 @@ export async function refundFailedResearch(analysisId: string, owner: string) {
     check(error, "refund failed research");
   } else {
     const key = `${owner}:${analysisId}`;
-    if (local.access.get(key) === "free") {
+    const source = local.access.get(key);
+    if (source) {
       local.access.delete(key);
       const current = await entitlement(owner);
-      local.entitlements.set(owner, { ...current, freeResearchUsed: false });
+      local.entitlements.set(owner, source === "free" ? { ...current, freeResearchUsed: false } : { ...current, credits: current.credits + 1 });
     }
   }
 }
 
-export async function grantPurchase(owner: string, session: string, intent: string, amount: number, currency: string): Promise<boolean> {
-  const client = requireDb();
-  const { data, error } = await client.rpc("grant_founder_pass", { p_owner: owner, p_session: session, p_intent: intent, p_amount: amount, p_currency: currency });
-  check(error, "grant purchase");
-  return data === true;
+/** Binds a hosted checkout session to its owner before the founder is redirected. */
+export async function recordCheckout(record: CheckoutRecord): Promise<void> {
+  const client = db();
+  if (!client) {
+    if (process.env.NODE_ENV === "production") throw new AppError("config_missing", "Persistent storage is required for checkout");
+    local.checkouts.set(record.checkoutSessionId, record);
+    return;
+  }
+  const { error } = await client.from("payment_checkouts").insert({
+    checkout_session_id: record.checkoutSessionId,
+    provider: "dodo",
+    mode: record.mode,
+    owner_hash: record.owner,
+    analysis_id: record.analysisId,
+    product_id: record.productId,
+  });
+  check(error, "record checkout");
+}
+
+export async function findCheckout(checkoutSessionId: string): Promise<CheckoutRecord | null> {
+  const client = db();
+  if (!client) return local.checkouts.get(checkoutSessionId) ?? null;
+  const { data, error } = await client.from("payment_checkouts").select("checkout_session_id,mode,owner_hash,analysis_id,product_id").eq("checkout_session_id", checkoutSessionId).maybeSingle();
+  check(error, "read checkout");
+  return data ? { checkoutSessionId: data.checkout_session_id, mode: data.mode as PaymentMode, owner: data.owner_hash, analysisId: data.analysis_id, productId: data.product_id } : null;
+}
+
+/**
+ * Grants the Founder Pass and five credits for one verified payment, at most
+ * once per payment and per checkout session, atomically with the credit update.
+ */
+export async function grantFounderPayment(payment: VerifiedPayment): Promise<"granted" | "duplicate" | "invalid"> {
+  const client = db();
+  if (client) {
+    const { data, error } = await client.rpc("grant_founder_payment", {
+      p_payment: payment.paymentId,
+      p_mode: payment.mode,
+      p_checkout: payment.checkoutSessionId,
+      p_owner: payment.owner,
+      p_product: payment.productId,
+      p_amount: payment.amountCents,
+      p_tax: payment.taxCents,
+      p_currency: payment.currency,
+    });
+    check(error, "grant founder payment");
+    if (data === "granted" || data === "duplicate" || data === "invalid") return data;
+    throw new AppError("storage_failed", "Unexpected grant result");
+  }
+  // In-memory twin of the SQL function, for local development and tests.
+  const checkout = local.checkouts.get(payment.checkoutSessionId);
+  if (!/^[a-f0-9]{64}$/.test(payment.owner) || payment.amountCents !== FOUNDER_PASS_CENTS || payment.currency.toLowerCase() !== "usd") return "invalid";
+  if (!checkout || checkout.owner !== payment.owner || checkout.productId !== payment.productId || checkout.mode !== payment.mode) return "invalid";
+  if (local.payments.has(payment.paymentId) || [...local.payments.values()].some((item) => item.checkoutSessionId === payment.checkoutSessionId)) return "duplicate";
+  local.payments.set(payment.paymentId, payment);
+  const current = await entitlement(payment.owner);
+  local.entitlements.set(payment.owner, { ...current, founderPass: true, credits: current.credits + FOUNDER_PASS_CREDITS });
+  return "granted";
 }
 
 export async function listTracked(analysisId: string, owner: string): Promise<TrackedOpportunity[]> {

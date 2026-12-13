@@ -38,7 +38,10 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
   const name = hints.productName;
   const base = `/analyse/${snapshot.id}`;
   const canResearch = access.founderPass ? access.credits > 0 : !access.freeResearchUsed;
-  const checkout = (await searchParams).checkout;
+  const query = await searchParams;
+  const checkout = typeof query.checkout === "string" ? query.checkout : undefined;
+  // Dodo appends payment_id and status to the return URL. Both are lookup hints only.
+  const returnedPayment = typeof query.payment_id === "string" ? query.payment_id : null;
 
   // One next move, chosen by what is verified: research findings beat website tweaks.
   let move: Move;
@@ -65,7 +68,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
     <>
       <WorkspaceHeader slug="overview" websiteUrl={snapshot.normalizedUrl} domain={snapshot.domain} />
       <div className="workspace-container space-y-7 py-7 sm:py-9">
-        {checkout === "success" && !access.founderPass && <PaymentStatus analysisId={snapshot.id} />}
+        {checkout === "return" && (returnedPayment || !access.founderPass) && <PaymentStatus analysisId={snapshot.id} paymentId={returnedPayment} />}
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-sand-deep pb-5">
           <div>
             <p className="font-mono text-xs tracking-[0.12em] text-scribble uppercase">Founder workspace</p>
