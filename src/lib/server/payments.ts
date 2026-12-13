@@ -5,6 +5,7 @@ import {
   findCheckout,
   grantFounderPayment,
   recordCheckout,
+  revokeFounderPayment,
   type PaymentMode,
 } from "@/lib/server/product-store";
 
@@ -42,7 +43,7 @@ export function paymentsConfig(env: NodeJS.ProcessEnv = process.env): PaymentsCo
   return { apiKey, webhookKey, productId, environment: raw, mode: raw === "live_mode" ? "live" : "test" };
 }
 
-type Client = Pick<DodoPayments, "checkoutSessions" | "payments" | "products" | "webhooks">;
+type Client = Pick<DodoPayments, "checkoutSessions" | "payments" | "products" | "webhooks"> & Partial<Pick<DodoPayments, "refunds" | "disputes">>;
 let factory: (config: PaymentsConfig) => Client = (config) =>
   new DodoPayments({ bearerToken: config.apiKey, environment: config.environment, webhookKey: config.webhookKey, maxRetries: 2, timeout: 20_000 });
 
@@ -142,6 +143,27 @@ export async function confirmFounderPayment(paymentId: string, expectedOwner?: s
   return { state: result === "granted" ? "granted" : "already_granted", owner: checkout.owner, analysisId: checkout.analysisId };
 }
 
+/** A signed event only identifies a reversal; retrieve its current state from Dodo. */
+export async function reconcileFounderReversal(type: string, data: { refund_id?: string; dispute_id?: string }): Promise<"revoked" | "duplicate" | "unknown" | "invalid" | "ignored"> {
+  const config = paymentsConfig();
+  const client = factory(config);
+  if (type === "refund.succeeded") {
+    if (!data.refund_id || !client.refunds) return "invalid";
+    const refund = await client.refunds.retrieve(data.refund_id);
+    if (refund.status !== "succeeded" || refund.is_partial) return "ignored";
+    if (!refund.payment_id || !/^[A-Za-z0-9_-]{4,128}$/.test(refund.payment_id)) return "invalid";
+    return revokeFounderPayment(refund.payment_id, config.mode);
+  }
+  if (type === "dispute.lost" || type === "dispute.accepted") {
+    if (!data.dispute_id || !client.disputes) return "invalid";
+    const dispute = await client.disputes.retrieve(data.dispute_id);
+    if (dispute.dispute_status !== "dispute_lost" && dispute.dispute_status !== "dispute_accepted") return "ignored";
+    if (!dispute.payment_id || !/^[A-Za-z0-9_-]{4,128}$/.test(dispute.payment_id)) return "invalid";
+    return revokeFounderPayment(dispute.payment_id, config.mode);
+  }
+  return "ignored";
+}
+
 /** The Founder Pass price as configured in Dodo, if it is exactly what we sell. */
 async function founderPrice(config: PaymentsConfig): Promise<{ taxInclusive: boolean } | null> {
   const product = await factory(config).products.retrieve(config.productId);
@@ -158,7 +180,7 @@ const WEBHOOK_HEADERS = ["webhook-id", "webhook-signature", "webhook-timestamp"]
  * Throws if any signature header is missing (the SDK skips verification without
  * headers, so this never lets that happen) or if the signature is invalid or stale.
  */
-export function verifyWebhook(rawBody: string, headers: Headers): { type: string; data: { payment_id?: string; status?: string | null } } {
+export function verifyWebhook(rawBody: string, headers: Headers): { type: string; data: { payment_id?: string; refund_id?: string; dispute_id?: string; status?: string | null } } {
   const config = paymentsConfig();
   if (!config.webhookKey) throw new AppError("config_missing", "DODO_PAYMENTS_WEBHOOK_KEY is not configured");
   const signed: Record<string, string> = {};
@@ -169,5 +191,5 @@ export function verifyWebhook(rawBody: string, headers: Headers): { type: string
   }
   const event = factory(config).webhooks.unwrap(rawBody, { headers: signed, key: config.webhookKey }) as unknown as { type?: unknown; data?: unknown };
   if (typeof event?.type !== "string" || !event.data || typeof event.data !== "object") throw new AppError("forbidden", "Malformed webhook event");
-  return event as { type: string; data: { payment_id?: string; status?: string | null } };
+  return event as { type: string; data: { payment_id?: string; refund_id?: string; dispute_id?: string; status?: string | null } };
 }

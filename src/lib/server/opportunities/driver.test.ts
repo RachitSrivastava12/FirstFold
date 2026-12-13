@@ -102,6 +102,6 @@ describe("runs planned by an older strategy", () => {
     await world.store.saveResearch(id, "opportunities", token!, { status: "queued", step: "plan", state: { ...legacy, phase: "plan" }, result: null, resultVersion: null, error: null, resetAttempts: true });
     await advanceOpportunityResearch(world.deps, id, EVAL_OWNER);
     expect(world.calls.llm.research_strategy).toBe(2);
-    expect((await world.store.getResearch(id, "opportunities"))?.state).toMatchObject({ phase: "competitors", strategyVersion: 2 });
+    expect((await world.store.getResearch(id, "opportunities"))?.state).toMatchObject({ phase: "plan", strategyVersion: 2 });
   });
 });

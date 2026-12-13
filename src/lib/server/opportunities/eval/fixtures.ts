@@ -44,6 +44,8 @@ export type EvalWorld = {
   profile: ProductProfile;
   strategy: StrategyProposal;
   plan: ResearchPlanOutput;
+  /** The follow-up plan a second pass would write; none means the model finds nothing new to search. */
+  refine?: ResearchPlanOutput;
   /** Search results keyed by the query text. */
   hn: Record<string, unknown[]>;
   github: Record<string, unknown[]>;
@@ -72,6 +74,9 @@ const BLANK: Omit<RawAssessment, "sourceId"> = {
   quote: "",
   problem: "",
   solvesStatedProblem: "no",
+  fitLevel: "none",
+  segmentId: "",
+  fitBridge: "",
   matchedCapabilityIds: [],
   fitExplanation: "",
   cannotSatisfy: "",
@@ -104,7 +109,12 @@ const BLANK: Omit<RawAssessment, "sourceId"> = {
   messageDraft: "",
   uncertainty: "",
 };
-export const assess = (partial: Partial<Omit<RawAssessment, "sourceId">>): Omit<RawAssessment, "sourceId"> => ({ ...BLANK, ...partial });
+/** Fixtures written before fit levels existed take theirs from solvesStatedProblem, as the model would. */
+export const assess = (partial: Partial<Omit<RawAssessment, "sourceId">>): Omit<RawAssessment, "sourceId"> => ({
+  ...BLANK,
+  fitLevel: partial.solvesStatedProblem === "yes" ? "strong" : partial.solvesStatedProblem === "partly" ? "moderate" : "none",
+  ...partial,
+});
 
 const hnUrl = (id: number) => `https://news.ycombinator.com/item?id=${id}`;
 const hnComment = (id: number, author: string, days: number, text: string, story: string) => ({ objectID: String(id), author, comment_text: text, created_at: daysAgo(days), story_title: story, _tags: ["comment"] });
@@ -223,6 +233,7 @@ const linkwell: EvalWorld = {
       { name: "Linkwell", homepage: "https://linkwell.example", kind: "direct" },
     ],
     manualSubstitutes: ["A shared spreadsheet of UTM links"],
+    coreJob: "", coreJobBasis: "inferred", adjacentCategories: [], unsuitable: [], adoptionRequirements: [],
   },
   plan: {
     queries: [
@@ -715,6 +726,7 @@ const mailforge: EvalWorld = {
     categoryTerms: ["transactional email", "email api", "email delivery"],
     competitors: [{ name: "Postmarq", homepage: "https://postmarq.example", kind: "direct" }],
     manualSubstitutes: ["Running Postfix on your own servers"],
+    coreJob: "", coreJobBasis: "inferred", adjacentCategories: [], unsuitable: [], adoptionRequirements: [],
   },
   plan: {
     queries: [

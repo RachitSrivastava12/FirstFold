@@ -59,6 +59,7 @@ export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: Worl
     let data: unknown;
     if (request.name === "research_strategy") data = fixture.strategy;
     else if (request.name === "opportunity_plan") data = fixture.plan;
+    else if (request.name === "opportunity_refine") data = fixture.refine ?? { queries: [] };
     else if (request.name === "candidate_triage") {
       const lines = [...user.matchAll(/^(C\d+) \| track=\w+ \| \w+ \| [^|]+ \| (\S+) \|/gm)];
       data = { verdicts: lines.map(([, id, url]) => ({ id, role: fixture.triage[url] ?? "fits_track" })) };
@@ -284,7 +285,7 @@ export async function runOfflineEvaluation(fixture: EvalWorld = EVAL_WORLDS[0], 
   const wallMs = Math.round(performance.now() - started);
   if (!run) throw new Error("research run missing");
   const view = toOpportunityView(run);
-  if (!view.result) throw new Error(`research did not complete: ${JSON.stringify(view.error)}`);
+  if (!view.result) throw new Error(`research did not complete: ${JSON.stringify(view.error)} (${run.error?.message ?? ""})`);
   return { world, analysisId: id, view, result: view.result, rows: compareWithExpectations(view.result, fixture), metrics: usefulness(view.result, fixture), wallMs };
 }
 

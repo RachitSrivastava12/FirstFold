@@ -60,9 +60,10 @@ const memory = globalThis as typeof globalThis & { __ffProduct2?: {
   tracker: Map<string, TrackedRow>;
   checkouts: Map<string, CheckoutRecord>;
   payments: Map<string, VerifiedPayment>;
+  revokedPayments: Set<string>;
 } };
 const local = memory.__ffProduct2 ??= {
-  entitlements: new Map(), workspaces: new Map(), analysisWorkspace: new Map(), access: new Map(), tracker: new Map(), checkouts: new Map(), payments: new Map(),
+  entitlements: new Map(), workspaces: new Map(), analysisWorkspace: new Map(), access: new Map(), tracker: new Map(), checkouts: new Map(), payments: new Map(), revokedPayments: new Set(),
 };
 
 /** Test helper: forget all in-memory plan state. */
@@ -296,11 +297,31 @@ export async function grantFounderPayment(payment: VerifiedPayment): Promise<"gr
   const checkout = local.checkouts.get(payment.checkoutSessionId);
   if (!/^[a-f0-9]{64}$/.test(payment.owner) || payment.amountCents !== FOUNDER_PASS_CENTS || payment.currency.toLowerCase() !== "usd") return "invalid";
   if (!checkout || checkout.owner !== payment.owner || checkout.productId !== payment.productId || checkout.mode !== payment.mode) return "invalid";
-  if (local.payments.has(payment.paymentId) || [...local.payments.values()].some((item) => item.checkoutSessionId === payment.checkoutSessionId)) return "duplicate";
+  if (local.payments.has(payment.paymentId) || local.revokedPayments.has(payment.paymentId) || [...local.payments.values()].some((item) => item.checkoutSessionId === payment.checkoutSessionId)) return "duplicate";
   local.payments.set(payment.paymentId, payment);
   const current = local.entitlements.get(payment.owner) ?? NO_ENTITLEMENT;
   local.entitlements.set(payment.owner, { ...current, founderPass: true, refreshesRemaining: current.refreshesRemaining + FOUNDER_REFRESHES });
   return "granted";
+}
+
+/** Called only after Dodo confirms a full refund or lost/accepted dispute. */
+export async function revokeFounderPayment(paymentId: string, mode: PaymentMode): Promise<"revoked" | "duplicate" | "unknown" | "invalid"> {
+  const client = db();
+  if (client) {
+    const { data, error } = await client.rpc("revoke_founder_payment", { p_payment: paymentId, p_mode: mode });
+    check(error, "revoke founder payment (apply payment reversal migration)");
+    if (["revoked", "duplicate", "unknown", "invalid"].includes(data)) return data;
+    throw new AppError("storage_failed", "Unexpected payment reversal result");
+  }
+  const payment = local.payments.get(paymentId);
+  if (local.revokedPayments.has(paymentId)) return "duplicate";
+  if (!payment || payment.mode !== mode) return "unknown";
+  local.payments.delete(paymentId);
+  local.revokedPayments.add(paymentId);
+  const current = local.entitlements.get(payment.owner) ?? NO_ENTITLEMENT;
+  const stillPaid = [...local.payments.values()].some((item) => item.owner === payment.owner);
+  local.entitlements.set(payment.owner, { ...current, founderPass: stillPaid, refreshesRemaining: stillPaid ? Math.max(0, current.refreshesRemaining - FOUNDER_REFRESHES) : 0 });
+  return "revoked";
 }
 
 /* ----------------------------------------------------------------------------

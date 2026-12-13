@@ -150,10 +150,10 @@ export function getExaApiKey(): string | undefined {
 }
 
 /**
- * Hard ceilings for one opportunity research run. Defaults allow 12 paid
- * searches, 32 page reads and 18 model calls (about $0.50 at most, under the
- * $1 hard budget), enough to qualify 10 to 20 named prospects when the
- * evidence exists. Hacker News and GitHub are free.
+ * Hard ceilings for one opportunity research run. Defaults: 12 paid searches
+ * (Exa replaces some), 30 prospect page reads, 8 competitor page reads from
+ * their own allowance, 18 model calls, and a $0.70 hard stop. A normal run
+ * estimates at about $0.45 at list prices. Hacker News and GitHub are free.
  */
 export function getOpportunityLimits() {
   return {
@@ -172,11 +172,16 @@ export function getOpportunityLimits() {
     /** How long Exa results are reused. Kept short: see the Exa terms note in providers.ts. */
     exaCacheSeconds: readInt("OPP_EXA_CACHE_SECONDS", 86_400, 0, 7 * 86_400),
     structuredResultsPerQuery: readInt("OPP_STRUCTURED_RESULTS_PER_QUERY", 8, 3, 20),
-    /** Pages read with Firecrawl: competitor homepages plus web sources. */
-    scrapes: readInt("OPP_MAX_SCRAPES", 32, 0, 40),
+    /** Prospect pages read with Firecrawl. Competitor pages have their own allowance below. */
+    scrapes: readInt("OPP_MAX_SCRAPES", 30, 0, 40),
+    /** Competitor homepages checked (their own read allowance, never taken from prospect reads). */
     competitorChecks: readInt("OPP_MAX_COMPETITOR_CHECKS", 5, 0, 8),
-    /** Competitor pricing pages read for the market comparison (part of scrapes). */
-    pricingReads: readInt("OPP_MAX_PRICING_READS", 4, 0, 8),
+    /** Competitor pricing pages read for the market comparison (competitor allowance). */
+    pricingReads: readInt("OPP_MAX_PRICING_READS", 3, 0, 8),
+    /** Pages read at once. Firecrawl's free plan allows 2 concurrent requests; paid plans more. */
+    readConcurrency: readInt("OPP_READ_CONCURRENCY", 2, 1, 6),
+    /** Paid searches held back for a second, targeted pass when the first finds too few prospects. */
+    secondPassSearches: readInt("OPP_SECOND_PASS_SEARCHES", 3, 0, 6),
     /** Candidates shown to the low-cost triage call(s), as one line each. */
     triageCandidates: readInt("OPP_MAX_TRIAGE_CANDIDATES", 80, 0, 160),
     /** Sources sent to the model for full assessment. */
@@ -187,7 +192,7 @@ export function getOpportunityLimits() {
     /** Most opportunities kept per track. */
     maxOpportunities: readInt("OPP_MAX_OPPORTUNITIES", 15, 1, 20),
     /** Stop starting new paid work once the estimate passes this. */
-    hardBudgetUsd: readFloat("OPP_HARD_BUDGET_USD", 1, 0.05, 10),
+    hardBudgetUsd: readFloat("OPP_HARD_BUDGET_USD", 0.7, 0.05, 10),
   };
 }
 

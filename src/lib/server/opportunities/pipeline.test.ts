@@ -60,7 +60,7 @@ describe("offline evaluation on labelled fixtures", () => {
   });
 
   it("reports metrics that reconcile with the result", async () => {
-    const { result } = await runOfflineEvaluation(LINKWELL);
+    const { result } = await runOfflineEvaluation(LINKWELL, { limits: { secondPassSearches: 0 } });
     const { metrics } = result;
     expect(metrics.qualifiedOpportunities).toBe(result.opportunities.length);
     expect(Object.values(metrics.byLabel).reduce((sum, value) => sum + (value ?? 0), 0)).toBe(result.opportunities.length);
@@ -194,6 +194,68 @@ describe("Exa (optional provider)", () => {
   });
 });
 
+describe("second pass", () => {
+  const HARBOR = "https://harbor-studio.example/";
+  const FOLLOW_UP = "agency client campaign link spreadsheet monthly click report";
+  const withFollowUp: EvalWorld = {
+    ...LINKWELL,
+    refine: {
+      queries: [
+        // Repeats a pass-1 query: dropped.
+        { track: "customers", angle: "segment_workflow", provider: "web", segmentId: "S1", query: LINKWELL.plan.queries[0].query, rationale: "Repeat." },
+        { track: "customers", angle: "segment_workflow", provider: "web", segmentId: "S1", query: FOLLOW_UP, rationale: "The task itself, not the agency type." },
+      ],
+    },
+    web: {
+      ...LINKWELL.web,
+      [FOLLOW_UP]: [
+        { url: HARBOR, title: "Harbor Studio — campaign operations", description: "We run campaigns for retail clients.", position: 1 },
+        // Already found in pass 1: never read or assessed again.
+        ...LINKWELL.web[LINKWELL.plan.queries[0].query].slice(0, 1),
+      ],
+    },
+    pages: {
+      ...LINKWELL.pages,
+      [HARBOR]: page(HARBOR, "Harbor Studio", "# Harbor Studio\n\nHarbor Studio runs campaigns for retail clients. Every campaign link is tagged by hand in a shared spreadsheet, and each client gets a monthly click report.", { links: ["https://harbor-studio.example/contact"], siteName: "Harbor Studio" }),
+    },
+    assessments: {
+      ...LINKWELL.assessments,
+      [HARBOR]: assess({
+        relation: "customer_company",
+        quote: "Every campaign link is tagged by hand in a shared spreadsheet, and each client gets a monthly click report.",
+        problem: "An agency tags campaign links by hand in a spreadsheet and reports clicks monthly.",
+        solvesStatedProblem: "yes",
+        matchedCapabilityIds: ["K3", "K2"],
+        fitExplanation: "Shared UTM templates and click analytics replace the spreadsheet.",
+        organisationName: "Harbor Studio",
+        action: "contact_company",
+        actionSummary: "Contact them about the link spreadsheet.",
+      }),
+    },
+  };
+
+  it("runs targeted follow-up searches when the first pass finds too few prospects, without repeating queries or reads", async () => {
+    const { world, result } = await runOfflineEvaluation(withFollowUp);
+    expect(world.calls.llm.opportunity_refine).toBe(1);
+    expect(result.opportunities.find((item) => item.subject.name === "Harbor Studio")).toMatchObject({ track: "customers", discoveredVia: { query: FOLLOW_UP } });
+    // Pass-1 prospects stay in the result.
+    const single = await runOfflineEvaluation(LINKWELL, { limits: { secondPassSearches: 0 } });
+    for (const item of single.result.opportunities) expect(result.opportunities.some((other) => other.id === item.id)).toBe(true);
+    // No page is read twice; no query runs twice.
+    expect(new Set(world.calls.scrape).size).toBe(world.calls.scrape.length);
+    expect(result.limitations.join(" ")).toMatch(/second pass ran 1 targeted search\b/);
+    const { metrics } = result;
+    expect(metrics.screenedOut + metrics.triagedOut + metrics.assessed + metrics.eligibleNotAssessed + metrics.repositoriesRejected + (metrics.rejectionReasons.fetch_failed ?? 0)).toBe(metrics.candidatesDiscovered);
+    expect(metrics.qualifiedOpportunities).toBe(result.opportunities.length);
+    expect(result.usage.estimatedUsd).toBeLessThan(0.7);
+  });
+
+  it("is skipped when turned off or when the first pass already found enough", async () => {
+    const { world } = await runOfflineEvaluation(withFollowUp, { limits: { secondPassSearches: 0 } });
+    expect(world.calls.llm.opportunity_refine).toBeUndefined();
+  });
+});
+
 describe("partial failures and budgets", () => {
   it("finishes with partial results when a provider times out", async () => {
     const { result } = await runOfflineEvaluation(LINKWELL, { hnTimeout: true });
@@ -218,14 +280,15 @@ describe("partial failures and budgets", () => {
   });
 
   it("counts failed model attempts against the cap", async () => {
-    const { result, world } = await runOfflineEvaluation(LINKWELL, { modelFailures: 1 });
+    const { result, world } = await runOfflineEvaluation(LINKWELL, { modelFailures: 1, limits: { secondPassSearches: 0 } });
     const sent = Object.values(world.calls.llm).reduce((sum, count) => sum + count, 0);
     expect(result.usage.llmCalls).toBe(sent);
     expect(sent).toBe(9);
   });
 
   it("makes no web calls when the web budget is zero", async () => {
-    const { world, result } = await runOfflineEvaluation(LINKWELL, { limits: { webSearches: 0, scrapes: 0 } });
+    // Competitor pages have their own allowance, so turning off page reads means zeroing both.
+    const { world, result } = await runOfflineEvaluation(LINKWELL, { limits: { webSearches: 0, scrapes: 0, competitorChecks: 0, pricingReads: 0 } });
     expect(world.calls.web).toBe(0);
     expect(world.calls.scrape).toEqual([]);
     expect(result.opportunities.some((item) => item.track === "demand")).toBe(true);
@@ -277,7 +340,8 @@ describe("continuation and execution safety", () => {
       phases.push(toOpportunityView(run!).phase);
       if (run?.status === "completed") break;
     }
-    expect(phases).toEqual(["competitors", "plan", "search", "triage", "read", "assess", "done"]);
+    // Competitor profiling runs alongside the searches, so planning follows the strategy directly.
+    expect(phases).toEqual(["plan", "search", "triage", "read", "assess", "done"]);
     expect(world.calls.llm.research_strategy).toBe(1);
   });
 

@@ -76,7 +76,7 @@ export default function PrivacyPage() {
           <li><strong>Exa</strong>: web search, used only to find addresses of public pages that we then read ourselves.</li>
           <li><strong>Hacker News (Algolia search API) and GitHub</strong>: public posts and issues, read through their public APIs.</li>
           <li><strong>Dodo Payments</strong>: checkout, payment processing, tax and receipts, as the merchant of record.</li>
-          <li><strong>Our email delivery provider</strong>: sends sign-in codes.</li>
+          <li><strong>Resend, when configured as our email delivery provider</strong>: delivers sign-in codes sent by Supabase Auth. It receives the destination email address and message needed for delivery.</li>
         </ul>
         <p>These providers may process data outside your country. Search queries sent to them describe your product and its buyers; we don’t send your email address with them.</p>
       </Section>
@@ -84,7 +84,7 @@ export default function PrivacyPage() {
       <Section id="retention" title="How long we keep it">
         <ul>
           <li><strong>Your account, workspaces, results and tracker</strong>: until you delete them or your account.</li>
-          <li><strong>Work started without signing in</strong>: moves into your account when you sign in. Otherwise it can no longer be opened once the 30-day cookie expires.</li>
+          <li><strong>Work started without signing in</strong>: moves into your account when you sign in. Otherwise it can no longer be opened once the 30-day cookie expires. Unclaimed work is not yet automatically deleted; contact us to request its removal.</li>
           <li><strong>Cached public pages and search results</strong> used during research: deleted after 7 days at most. Search results from Exa: 24 hours at most.</li>
           <li><strong>Abuse-protection counters</strong>: deleted after about 2 days.</li>
           <li><strong>Payment records</strong>: kept after account deletion, because we need them for accounting, refunds and disputes. They don’t contain your name or email address, and nothing links them to you once your account is deleted.</li>

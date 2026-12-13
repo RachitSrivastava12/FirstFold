@@ -43,6 +43,7 @@ export function emptyUsage(): ResearchUsage {
     exaRequests: 0,
     exaReportedUsd: 0,
     repoChecks: 0,
+    competitorReads: 0,
     llmCalls: 0,
     llmInputTokens: 0,
     llmOutputTokens: 0,
@@ -62,7 +63,15 @@ export function estimateUsd(usage: ResearchUsage, prices = getPrices()): number 
   return Math.round(usd * 10_000) / 10_000;
 }
 
-export type Spend = "web_search" | "exa" | "search_total" | "scrape" | "hn" | "github" | "repo_check" | "llm";
+/** scrape: a prospect page read. competitor_read: a competitor homepage or pricing page, from its own allowance so market research never starves prospect discovery. */
+export type Spend = "web_search" | "exa" | "search_total" | "scrape" | "competitor_read" | "hn" | "github" | "repo_check" | "llm";
+
+/** Competitor homepages plus pricing pages: their own read allowance. */
+export function competitorReadCap(limits: OpportunityLimits): number {
+  return limits.competitorChecks + limits.pricingReads;
+}
+
+const prospectReads = (usage: ResearchUsage) => usage.firecrawlScrapes - (usage.competitorReads ?? 0);
 
 /** Whether one more unit of this kind fits within the run's hard limits. */
 export function canSpend(usage: ResearchUsage, limits: OpportunityLimits, kind: Spend): boolean {
@@ -74,7 +83,9 @@ export function canSpend(usage: ResearchUsage, limits: OpportunityLimits, kind: 
     case "exa":
       return !overBudget && usage.firecrawlSearches + usage.exaRequests < limits.webSearches && usage.exaRequests < limits.exaSearches;
     case "scrape":
-      return !overBudget && usage.firecrawlScrapes < limits.scrapes;
+      return !overBudget && prospectReads(usage) < limits.scrapes;
+    case "competitor_read":
+      return !overBudget && (usage.competitorReads ?? 0) < competitorReadCap(limits);
     case "llm":
       return !overBudget && usage.llmCalls < limits.llmCalls;
     case "hn":
@@ -102,6 +113,11 @@ export function recordSpend(usage: ResearchUsage, kind: Spend, detail: { results
       usage.firecrawlScrapes += 1;
       usage.firecrawlCredits += 1;
       break;
+    case "competitor_read":
+      usage.firecrawlScrapes += 1;
+      usage.firecrawlCredits += 1;
+      usage.competitorReads = (usage.competitorReads ?? 0) + 1;
+      break;
     case "hn":
       usage.hnRequests += 1;
       break;
@@ -123,7 +139,7 @@ export function recordSpend(usage: ResearchUsage, kind: Spend, detail: { results
 
 /** The most a run can cost under the current limits, for the approval checkpoint. */
 export function maximumRunCost(limits: OpportunityLimits = getOpportunityLimits(), prices = getPrices()) {
-  const credits = limits.webSearches * 2 * Math.ceil(limits.webResultsPerQuery / 10) + limits.scrapes;
+  const credits = limits.webSearches * 2 * Math.ceil(limits.webResultsPerQuery / 10) + limits.scrapes + competitorReadCap(limits);
   // Per call: up to ~12k input tokens and the largest output cap (8k).
   const inputTokens = limits.llmCalls * 12_000;
   const outputTokens = limits.llmCalls * 8_000;
@@ -141,6 +157,8 @@ export function capFor(limits: OpportunityLimits, kind: Spend): number {
       return limits.exaSearches;
     case "scrape":
       return limits.scrapes;
+    case "competitor_read":
+      return competitorReadCap(limits);
     case "llm":
       return limits.llmCalls;
     case "hn":

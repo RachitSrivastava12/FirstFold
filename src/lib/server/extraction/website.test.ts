@@ -62,7 +62,22 @@ describe("selectPages", () => {
   });
 
   it("returns nothing when there are no relevant links", () => {
-    expect(selectPages("https://acme.io/", ["https://acme.io/blog", "https://twitter.com/acme"].map(url => ({ url, linked: true })), 3)).toEqual([]);
+    expect(selectPages("https://acme.io/", ["https://acme.io/blog", "https://twitter.com/acme", "https://acme.io/privacy", "https://acme.io/sign-in"].map(url => ({ url, linked: true })), 3)).toEqual([]);
+  });
+
+  it("reads example and demo pages, and falls back to shallow linked pages a site names its own way", () => {
+    const picked = (links: string[], linked = true) => selectPages("https://acme.io/", links.map((url) => ({ url, linked })), 4).map(({ url, type }) => ({ url, type }));
+    expect(picked(["https://acme.io/example", "https://acme.io/demo"])).toEqual([
+      { url: "https://acme.io/demo", type: "features" },
+      { url: "https://acme.io/example", type: "features" },
+    ]);
+    // Only one typed page: up to two pages in total, shallow and linked from the homepage, never legal or login pages.
+    expect(picked(["https://acme.io/pricing", "https://acme.io/how", "https://acme.io/terms", "https://acme.io/blog", "https://acme.io/a/b/c"])).toEqual([
+      { url: "https://acme.io/pricing", type: "pricing" },
+      { url: "https://acme.io/how", type: "features" },
+    ]);
+    // Sitemap-only pages are never used as a fallback.
+    expect(picked(["https://acme.io/how"], false)).toEqual([]);
   });
 });
 

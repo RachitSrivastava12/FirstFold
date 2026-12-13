@@ -14,6 +14,8 @@ const WEBHOOK_KEY = `whsec_${Buffer.from("firstfold-test-webhook-secret-32b").to
 
 type FakePayment = Record<string, unknown>;
 let payments: Map<string, FakePayment>;
+let refunds: Map<string, FakePayment>;
+let disputes: Map<string, FakePayment>;
 let sessions: Array<Record<string, unknown>>;
 let sessionCounter = 0;
 // Mirrors the real test-mode product (read from Dodo on 2026-12-13): one-time 1900 USD, tax-inclusive.
@@ -47,6 +49,8 @@ function installFakeDodo() {
           return found;
         }),
       },
+      refunds: { retrieve: vi.fn(async (id: string) => refunds.get(id)) },
+      disputes: { retrieve: vi.fn(async (id: string) => disputes.get(id)) },
     } as never;
   });
 }
@@ -72,6 +76,8 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
   vi.stubEnv("SUPABASE_SECRET_KEY", "");
   payments = new Map();
+  refunds = new Map();
+  disputes = new Map();
   sessions = [];
   productPrice = { ...REAL_PRICE };
   resetMemoryProductStore();
@@ -113,6 +119,34 @@ describe("checkout", () => {
 });
 
 describe("granting", () => {
+  it("revokes a full refund once, ignores partial refunds, and cannot re-grant on a late success", async () => {
+    const { sessionId } = await checkout();
+    payments.set("pay_1", payment({ checkout_session_id: sessionId }));
+    await confirmFounderPayment("pay_1");
+    refunds.set("rf_1", { refund_id: "rf_1", payment_id: "pay_1", status: "succeeded", is_partial: true });
+    const event = { business_id: "bus_1", type: "refund.succeeded", timestamp: new Date().toISOString(), data: { refund_id: "rf_1" } };
+    expect((await webhookPOST(webhookRequest(event))).status).toBe(200);
+    expect((await entitlement(OWNER)).founderPass).toBe(true);
+    refunds.set("rf_1", { ...refunds.get("rf_1"), is_partial: false });
+    expect((await webhookPOST(webhookRequest(event))).status).toBe(200);
+    expect(await entitlement(OWNER)).toMatchObject({ founderPass: false, refreshesRemaining: 0 });
+    expect((await webhookPOST(webhookRequest(event))).status).toBe(200);
+    expect(await confirmFounderPayment("pay_1")).toMatchObject({ state: "already_granted" });
+    expect((await entitlement(OWNER)).founderPass).toBe(false);
+  });
+
+  it("revokes an accepted dispute after checking its current Dodo status", async () => {
+    const { sessionId } = await checkout();
+    payments.set("pay_1", payment({ checkout_session_id: sessionId }));
+    await confirmFounderPayment("pay_1");
+    disputes.set("dp_1", { dispute_id: "dp_1", payment_id: "pay_1", dispute_status: "dispute_opened" });
+    const event = { business_id: "bus_1", type: "dispute.accepted", timestamp: new Date().toISOString(), data: { dispute_id: "dp_1" } };
+    expect((await webhookPOST(webhookRequest(event))).status).toBe(200);
+    expect((await entitlement(OWNER)).founderPass).toBe(true);
+    disputes.set("dp_1", { ...disputes.get("dp_1"), dispute_status: "dispute_accepted" });
+    expect((await webhookPOST(webhookRequest(event))).status).toBe(200);
+    expect((await entitlement(OWNER)).founderPass).toBe(false);
+  });
   it("grants the pass and ten refreshes exactly once, across duplicate webhooks and the founder's return", async () => {
     const { sessionId } = await checkout();
     payments.set("pay_1", payment({ checkout_session_id: sessionId }));

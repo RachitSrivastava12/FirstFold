@@ -37,7 +37,8 @@ import { buildProductBrief, type ProductBrief } from "@/lib/server/opportunities
 import { canSpend, capFor, emptyUsage, estimateUsd, getPrices, recordSpend, reserveDurably, type OpportunityLimits, type Spend } from "@/lib/server/opportunities/budget";
 import { homepageUrl, parseFounderCompetitor, verifyCompetitor, type CompetitorPage } from "@/lib/server/opportunities/competitors";
 import { competitorProfileMessages, competitorProfilesSchema, evidenceRefs, pricingLink, synthesisMessages, synthesisSchema, verifyProfile, verifySynthesis, type CompetitorPages } from "@/lib/server/opportunities/market";
-import { planMessages, researchPlanSchema, validatePlan, webTimeFilter } from "@/lib/server/opportunities/plan";
+import { planMessages,
+  refineMessages, researchPlanSchema, validatePlan, webTimeFilter } from "@/lib/server/opportunities/plan";
 import { checkGithubRepo, fetchHnAbout, PUBLISHING_DOMAINS, searchExa, searchGithubIssues, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
 import { findContactRoute, qualify, rankOpportunities } from "@/lib/server/opportunities/qualify";
 import { individualBuyers, priority, screenCandidate, type ScreenContext } from "@/lib/server/opportunities/screen";
@@ -105,6 +106,8 @@ export type OpportunityDeps = {
   limits?: Partial<OpportunityLimits>;
   /** Exa key for tests; defaults to EXA_API_KEY. Never stored or logged. */
   exaApiKey?: string;
+  /** Evaluation-only cache bypass. Production callers leave this unset. */
+  bypassCache?: boolean;
 };
 
 /* ----------------------------------------------------------------------------
@@ -155,6 +158,14 @@ const stateSchema = z.object({
   assessDone: z.boolean().optional(),
   /** Hacker News profiles looked up for people who qualified. */
   peopleEnriched: z.boolean().optional(),
+  /** Competitor pages read and profiled (runs alongside the searches). */
+  competitorsProfiled: z.boolean().optional(),
+  /** 1: the planned searches. 2: a targeted follow-up from what pass 1 found and rejected. */
+  pass: z.union([z.literal(1), z.literal(2)]).optional(),
+  /** Sources assessed in pass 1, kept for the final result while pass 2 runs. */
+  done: z.array(foundSourceSchema).optional(),
+  /** Why pass 2 ran (or why it didn't), for the report. */
+  passNote: z.string().optional(),
   readPhase: z.enum(["triage", "read"]).optional(),
   startedAtMs: z.number().optional(),
   brief: z.any().optional(),
@@ -192,9 +203,26 @@ const stateSchema = z.object({
 });
 export type OpportunityState = z.infer<typeof stateSchema>;
 
+/**
+ * Saved state is validated on every read. A run with no state starts fresh;
+ * a run whose state no longer validates fails its step instead of silently
+ * starting over (which would repeat paid work until the spend ledger stops it).
+ */
 export function parseState(raw: unknown): OpportunityState {
+  if (raw === null || raw === undefined || (typeof raw === "object" && Object.keys(raw as object).length === 0)) return {};
   const parsed = stateSchema.safeParse(raw);
-  return parsed.success ? parsed.data : {};
+  if (parsed.success) return parsed.data;
+  const where = parsed.error.issues[0]?.path.join(".") ?? "unknown";
+  throw new AppError("internal", `Saved research state is invalid at ${where}`);
+}
+
+/** For read-only views: never throws. */
+function viewState(raw: unknown): OpportunityState {
+  try {
+    return parseState(raw);
+  } catch {
+    return {};
+  }
 }
 
 function addLimitation(state: OpportunityState, text: string) {
@@ -335,19 +363,29 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
       // A run planned by an older strategy (e.g. before buyer models) re-plans before searching.
       if (phase === "strategy" || (!state.plan && (state.strategyVersion ?? 1) < STRATEGY_VERSION)) {
         await strategyStep(deps, context, state);
-        state.phase = "competitors";
+        // Competitor profiling no longer blocks planning: it runs alongside the searches.
+        state.phase = "plan";
         return { step: "plan" };
       }
       if (phase === "competitors") {
+        // Runs planned before profiling moved alongside search.
         await competitorStep(deps, context, state);
+        state.competitorsProfiled = true;
         state.phase = "plan";
         return { step: "plan" };
       }
       await planStep(deps, context, state);
+      state.pass ??= 1;
       return { step: "search" };
     }
-    case "search":
-      return (await searchStep(deps, context, state)) ? { step: "read" } : { step: "search" };
+    case "search": {
+      // Competitor pages have their own read allowance, so profiling them in parallel never takes prospect reads.
+      const [searched] = await Promise.all([
+        searchStep(deps, context, state),
+        state.competitorsProfiled ? Promise.resolve() : competitorStep(deps, context, state).then(() => { state.competitorsProfiled = true; }),
+      ]);
+      return searched ? { step: "read" } : { step: "search" };
+    }
     case "read":
       if ((state.readPhase ?? "triage") === "triage") {
         if (await triageStep(deps, context, state)) {
@@ -360,6 +398,11 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
     case "assess": {
       if (!state.assessDone) {
         if (!(await assessStep(deps, context, state))) return { step: "assess" };
+        // A targeted second pass when the first found too few prospects and budget remains.
+        if ((state.pass ?? 1) === 1 && secondPassWanted(deps, context, state)) {
+          if (timeLeft(deps) < ASSESS_RESERVE_MS) return { step: "assess" };
+          if (await refineStep(deps, context, state)) return { step: "search" };
+        }
         state.assessDone = true;
         // The synthesis gets its own request when this one is nearly out of time.
         if (timeLeft(deps) < ASSESS_RESERVE_MS) return { step: "assess" };
@@ -391,13 +434,13 @@ async function reserve(deps: OpportunityDeps, context: Context, state: Opportuni
   if (!(await reserveDurably(deps.store, context.runKey, kind, capFor(limits, kind)))) return false;
   // A repository look-up is also a GitHub request: it must fit the shared durable GitHub cap too.
   if (kind === "repo_check" && !(await reserveDurably(deps.store, context.runKey, "github", limits.githubSearches))) return false;
-  if (kind === "web_search" || kind === "exa" || kind === "scrape" || kind === "llm") {
+  if (kind === "web_search" || kind === "exa" || kind === "scrape" || kind === "competitor_read" || kind === "llm") {
     const prices = getPrices();
     // Charge the conservative request maximum before it leaves the server.
     // Unused estimates remain reserved across retries and expired leases.
     const dollars = kind === "web_search" ? 2 * Math.ceil(limits.webResultsPerQuery / 10) * prices.firecrawlCredit
       : kind === "exa" ? prices.exaSearch
-      : kind === "scrape" ? prices.firecrawlCredit
+      : kind === "scrape" || kind === "competitor_read" ? prices.firecrawlCredit
       : 0.012 * prices.inputPerMillion + 0.008 * prices.outputPerMillion;
     if (!(await deps.store.reserveRunBudget(context.runKey, Math.max(1, Math.ceil(dollars * 1_000_000)), Math.floor(limits.hardBudgetUsd * 1_000_000)))) return false;
   }
@@ -453,10 +496,10 @@ async function waitForFirecrawl(deps: OpportunityDeps) {
   await (deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))))(wait);
 }
 
-async function readPage(deps: OpportunityDeps, context: Context, state: OpportunityState, url: string): Promise<{ page: PageRead } | { status: "failed" | "unsafe" | "empty" | "skipped" }> {
+async function readPage(deps: OpportunityDeps, context: Context, state: OpportunityState, url: string, purpose: "prospect" | "competitor" = "prospect"): Promise<{ page: PageRead } | { status: "failed" | "unsafe" | "empty" | "skipped" }> {
   const cacheKey = `opp:page:v2:${hash(url)}`;
-  const parsed = pageReadSchema.safeParse(await deps.store.getCached(cacheKey));
-  if (parsed.success) {
+  const parsed = deps.bypassCache ? null : pageReadSchema.safeParse(await deps.store.getCached(cacheKey));
+  if (parsed?.success) {
     state.usage!.cacheHits += 1;
     return { page: parsed.data };
   }
@@ -467,7 +510,7 @@ async function readPage(deps: OpportunityDeps, context: Context, state: Opportun
     return { status: "unsafe" };
   }
   await waitForFirecrawl(deps);
-  if (!(await reserve(deps, context, state, "scrape"))) return { status: "skipped" };
+  if (!(await reserve(deps, context, state, purpose === "competitor" ? "competitor_read" : "scrape"))) return { status: "skipped" };
   const ttl = getResearchLimits().cacheTtlSeconds;
   let page: Awaited<ReturnType<typeof scrapePage>>;
   try {
@@ -488,7 +531,7 @@ async function readPage(deps: OpportunityDeps, context: Context, state: Opportun
   const { content } = cleanMarkdown(page.markdown, STORED_BODY_CHARS);
   // Contact routes are looked for in the raw text, before cleaning trims it.
   const stored: PageRead = { url: page.finalUrl, title: page.title, siteName: page.ogSiteName, content, links: page.links.slice(0, 300), publishedTime: page.publishedTime };
-  await deps.store.putCached(cacheKey, stored, ttl);
+  if (!deps.bypassCache) await deps.store.putCached(cacheKey, stored, ttl);
   return { page: stored };
 }
 
@@ -533,7 +576,7 @@ async function strategyStep(deps: OpportunityDeps, context: Context, state: Oppo
     if (suggestion.homepage && checks < limits.competitorChecks) {
       checks += 1;
       try {
-        const read = await readPage(deps, context, state, suggestion.homepage);
+        const read = await readPage(deps, context, state, suggestion.homepage, "competitor");
         if ("page" in read && !looksAddressedToAi(read.page.content)) page = { url: read.page.url, title: read.page.title, description: null, content: read.page.content };
       } catch (error) {
         if (toAppError(error).code === "config_missing") addLimitation(state, "Web reading isn't configured, so competitors couldn't be checked against their own sites.");
@@ -566,14 +609,14 @@ async function competitorStep(deps: OpportunityDeps, context: Context, state: Op
         addLimitation(state, "Not every competitor's pricing could be checked in time.");
         break;
       }
-      const home = await readPage(deps, context, state, competitor.url!).catch(() => null);
+      const home = await readPage(deps, context, state, competitor.url!, "competitor").catch(() => null);
       if (!home) continue;
       if (!("page" in home) || looksAddressedToAi(home.page.content)) continue;
       const pages = [{ url: home.page.url, content: home.page.content }];
       const pricing = pricingLink(home.page.url, home.page.links);
       if (pricing && pricingReads < limits.pricingReads) {
         pricingReads += 1;
-        const read = await readPage(deps, context, state, pricing).catch((error) => (toAppError(error).code === "provider_busy" ? readPage(deps, context, state, pricing).catch(() => null) : null));
+        const read = await readPage(deps, context, state, pricing, "competitor").catch((error) => (toAppError(error).code === "provider_busy" ? readPage(deps, context, state, pricing, "competitor").catch(() => null) : null));
         if (read && "page" in read && !looksAddressedToAi(read.page.content)) pages.push({ url: read.page.url, content: read.page.content });
       }
       items.push({ competitor, pages });
@@ -628,7 +671,8 @@ async function planStep(deps: OpportunityDeps, context: Context, state: Opportun
   const limits = limitsFor(deps);
   const strategy = state.strategy as ResearchStrategy;
   const policy = policyOf(state);
-  const quotas = trackQuotas(strategy.archetype, policy, limits);
+  const held = heldForSecondPass(limits);
+  const quotas = trackQuotas(strategy.archetype, policy, { ...limits, webSearches: limits.webSearches - held.searches, exaSearches: limits.exaSearches - held.exa });
   const output = await callModel(deps, context, state, {
     schema: researchPlanSchema,
     name: "opportunity_plan",
@@ -645,6 +689,154 @@ async function planStep(deps: OpportunityDeps, context: Context, state: Opportun
   }
   state.plan = plan;
   state.searched = {};
+}
+
+/** Searches (and Exa searches) the first pass leaves for a targeted second pass. */
+function heldForSecondPass(limits: OpportunityLimits): { searches: number; exa: number } {
+  if (limits.secondPassSearches <= 0 || limits.webSearches < 8) return { searches: 0, exa: 0 };
+  const searches = Math.min(limits.secondPassSearches, limits.webSearches - 6);
+  return { searches, exa: limits.exaSearches >= 3 ? Math.min(1, searches) : 0 };
+}
+
+const prospectReadsUsed = (usage: ResearchUsage) => usage.firecrawlScrapes - (usage.competitorReads ?? 0);
+
+/** Below this many named prospects after pass 1, a second pass is worth its cost. */
+const SECOND_PASS_TARGET = 8;
+
+function qualifyContextOf(deps: OpportunityDeps, context: Context, state: OpportunityState) {
+  const now = (deps.clock ?? Date.now)();
+  return { brief: context.brief, strategy: state.strategy as ResearchStrategy, competitors: state.competitors ?? [], now, recencyDays: limitsFor(deps).recencyDays, retrievedAt: new Date(now).toISOString() };
+}
+
+/** Every source assessed so far, both passes. */
+function assessedSources(state: OpportunityState): FoundSource[] {
+  return [...(state.done ?? []), ...(state.found ?? [])];
+}
+
+/** What qualifies so far, without recording anything (cheap: deterministic rules only). */
+function qualifiedSoFar(deps: OpportunityDeps, context: Context, state: OpportunityState): Opportunity[] {
+  const qualifyContext = qualifyContextOf(deps, context, state);
+  const out: Opportunity[] = [];
+  for (const source of assessedSources(state)) {
+    const raw = state.assessments?.[source.key] as RawAssessment | { missing: true } | { skipped: true } | undefined;
+    if (!raw || "skipped" in raw || "missing" in raw) continue;
+    const outcome = qualify(source, raw, qualifyContext);
+    if ("opportunity" in outcome) out.push(outcome.opportunity);
+  }
+  return out;
+}
+
+function secondPassWanted(deps: OpportunityDeps, context: Context, state: OpportunityState): boolean {
+  const limits = limitsFor(deps);
+  if (limits.secondPassSearches <= 0) return false;
+  const usage = state.usage!;
+  const searchesLeft = limits.webSearches - usage.firecrawlSearches - usage.exaRequests;
+  const readsLeft = limits.scrapes - prospectReadsUsed(usage);
+  const callsLeft = limits.llmCalls - usage.llmCalls;
+  const customers = qualifiedSoFar(deps, context, state).filter((item) => item.track === "customers").length;
+  if (customers >= SECOND_PASS_TARGET) {
+    state.passNote = `The first pass found ${customers} named prospects, so no second pass was needed.`;
+    return false;
+  }
+  // A follow-up needs a search, a few reads, and model calls for planning, assessment and the synthesis.
+  if (searchesLeft < 1 || readsLeft < 4 || callsLeft < 4) {
+    state.passNote = `The first pass found ${customers} named prospects; too little budget was left for a second pass.`;
+    return false;
+  }
+  return true;
+}
+
+/** Second-pass search quotas: mostly customers, Exa first, demand only when pass 1 found none. */
+function secondPassQuotas(policy: SourcePolicy, searches: number, exa: number, wantDemand: boolean, webUnreliable: boolean) {
+  const quotas = {
+    customers: { firecrawl_web: 0, exa: 0, hackernews: 0, github: 0 },
+    demand: { firecrawl_web: 0, exa: 0, hackernews: 0, github: 0 },
+    distribution: { firecrawl_web: 0, exa: 0, hackernews: 0, github: 0 },
+  } satisfies Record<ResearchTrack, Record<SourceProvider, number>>;
+  const demandSlots = wantDemand && searches >= 2 && (policy.exa.tracks.includes("demand") || policy.firecrawl_web.tracks.includes("demand")) ? 1 : 0;
+  let exaLeft = Math.min(exa, searches);
+  let webLeft = searches - exaLeft;
+  const assign = (track: ResearchTrack, count: number) => {
+    for (let index = 0; index < count; index += 1) {
+      if (exaLeft > 0 && policy.exa.tracks.includes(track)) {
+        quotas[track].exa += 1;
+        exaLeft -= 1;
+      } else if (webLeft > 0 && policy.firecrawl_web.tracks.includes(track) && !(webUnreliable && track === "demand")) {
+        quotas[track].firecrawl_web += 1;
+        webLeft -= 1;
+      }
+    }
+  };
+  assign("demand", demandSlots);
+  assign("customers", searches - demandSlots);
+  return quotas;
+}
+
+/** Counts of rejection reasons per track, and examples, so the follow-up targets what went wrong. */
+function diagnosis(state: OpportunityState, qualified: Opportunity[]): string {
+  const rejected = state.rejected ?? [];
+  const byTrack = new Map<string, Map<string, number>>();
+  for (const item of rejected) {
+    const track = byTrack.get(item.track) ?? new Map<string, number>();
+    track.set(item.reason, (track.get(item.reason) ?? 0) + 1);
+    byTrack.set(item.track, track);
+  }
+  const lines = [...byTrack.entries()].map(([track, reasons]) => `${track}: ${[...reasons.entries()].sort((a, b) => b[1] - a[1]).map(([reason, n]) => `${reason} ${n}`).join(", ")}`);
+  const kept = qualified.slice(0, 8).map((item) => `- qualified (${item.track}): ${item.subject.name}: ${item.summary}`);
+  const examples = rejected.filter((item) => item.reason !== "opaque_redirect" && item.reason !== "duplicate").slice(-10).map((item) => `- rejected (${item.track}, ${item.reason}): ${item.title ?? item.url}`);
+  const ran = (state.plan ?? []).map((item) => `- ${item.track}/${item.provider}: ${item.query}`);
+  return [`Rejections by track:\n${lines.join("\n") || "none"}`, `What qualified:\n${kept.join("\n") || "nothing yet"}`, `Examples of rejected candidates:\n${examples.join("\n") || "none"}`, `Queries already run (never repeat them):\n${ran.join("\n")}`].join("\n\n");
+}
+
+/**
+ * Plans a targeted second pass from what the first pass found and rejected
+ * (one model call). Returns false when there is nothing worth searching.
+ */
+async function refineStep(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<boolean> {
+  const limits = limitsFor(deps);
+  const usage = state.usage!;
+  const strategy = state.strategy as ResearchStrategy;
+  const policy = policyOf(state);
+  const qualified = qualifiedSoFar(deps, context, state);
+  const searchesLeft = limits.webSearches - usage.firecrawlSearches - usage.exaRequests;
+  const exaLeft = state.exaAvailable ? Math.max(0, limits.exaSearches - usage.exaRequests) : 0;
+  const opaque = (state.rejected ?? []).filter((item) => item.reason === "opaque_redirect").length;
+  const quotas = secondPassQuotas(policy, searchesLeft, exaLeft, !qualified.some((item) => item.track === "demand"), opaque >= 8);
+  let output: z.infer<typeof researchPlanSchema>;
+  try {
+    output = await callModel(deps, context, state, {
+      schema: researchPlanSchema,
+      name: "opportunity_refine",
+      messages: refineMessages(context.brief, strategy, state.competitors ?? [], quotas, diagnosis(state, qualified)),
+      maxOutputTokens: 2_000,
+      temperature: 0.3,
+      timeoutMs: 30_000,
+    });
+  } catch (error) {
+    if (toAppError(error).code === "budget_exceeded") {
+      state.passNote = "The model budget didn't allow a second pass.";
+      return false;
+    }
+    deps.log?.("second pass skipped", { code: toAppError(error).code });
+    state.passNote = "The second pass couldn't be planned in this run.";
+    return false;
+  }
+  const already = new Set((state.plan ?? []).map(queryKey));
+  const plan = validatePlan(output, { brief: context.brief, strategy, policy, competitors: state.competitors ?? [], quotas, templates: false }).filter((item) => !already.has(queryKey(item)));
+  if (plan.length === 0) {
+    state.passNote = "No new searches were worth running after the first pass.";
+    return false;
+  }
+  const customers = qualified.filter((item) => item.track === "customers").length;
+  state.passNote = `The first pass found ${customers} named prospects, so a second pass ran ${plan.length} targeted ${plan.length === 1 ? "search" : "searches"} based on what it rejected.`;
+  state.done = assessedSources(state);
+  state.found = [];
+  state.plan = [...(state.plan ?? []), ...plan];
+  state.pass = 2;
+  state.readPhase = "triage";
+  state.triaged = {};
+  state.reads = {};
+  return true;
 }
 
 /* ---------------------------------- search -------------------------------- */
@@ -673,8 +865,8 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
     const tbs = item.provider === "firecrawl_web" ? webTimeFilter(item.track) : undefined;
     // The date bucket keeps cached structured results from silently going stale.
     const cacheKey = `opp:search:v2:${hash(`${item.provider}|${item.query}|${limit}|${tbs ?? ""}|${new Date(since * 1000).toISOString().slice(0, 10)}`)}`;
-    const cachedSources = z.array(foundSourceSchema).safeParse(await deps.store.getCached(cacheKey));
-    if (cachedSources.success) {
+    const cachedSources = deps.bypassCache ? null : z.array(foundSourceSchema).safeParse(await deps.store.getCached(cacheKey));
+    if (cachedSources?.success) {
       state.usage!.cacheHits += 1;
       state.found!.push(...cachedSources.data.map((source) => ({ ...source, track: item.track, angle: item.angle, segment: item.segment, query: item.query })));
       state.searched![queryKey(item)] = "ok";
@@ -689,12 +881,7 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
         : item.provider === "github"
           ? searchGithubIssues(search, { fetch: deps.fetch })
           : item.provider === "exa"
-            ? searchExa(
-                individuals && item.track === "customers"
-                  ? { ...search, excludeDomains, includeDomains: PUBLISHING_DOMAINS }
-                  : { ...search, excludeDomains, category: item.track === "customers" ? "company" : undefined },
-                { fetch: deps.fetch, apiKey: deps.exaApiKey },
-              )
+            ? searchExa(exaRequest(item, search, excludeDomains, individuals, state), { fetch: deps.fetch, apiKey: deps.exaApiKey })
             : searchWebSources({ ...search, tbs: timeFilter, excludeDomains }, { searchWeb: deps.searchWeb });
     };
     try {
@@ -721,7 +908,7 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
       state.found!.push(...trimmed);
       state.searched![queryKey(item)] = "ok";
       // Exa results are kept only briefly (see the terms note in providers.ts).
-      await deps.store.putCached(cacheKey, trimmed, item.provider === "exa" ? Math.min(ttl, limits.exaCacheSeconds) : ttl);
+      if (!deps.bypassCache) await deps.store.putCached(cacheKey, trimmed, item.provider === "exa" ? Math.min(ttl, limits.exaCacheSeconds) : ttl);
     } catch (error) {
       const appError = toAppError(error);
       state.searched![queryKey(item)] = appError.code === "budget_exceeded" ? "skipped" : "failed";
@@ -759,17 +946,40 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
   return true;
 }
 
+/**
+ * How an Exa search is shaped. Businesses: company homepages. Individuals:
+ * alternately people's own sites ("personal site") and their posts on
+ * publishing platforms, so one kind of source can't crowd out the other.
+ * Discussions and channels: plain semantic search.
+ */
+function exaRequest(item: PlannedQuery, search: ProviderSearch, excludeDomains: string[], individuals: boolean, state: OpportunityState) {
+  if (item.track !== "customers") return { ...search, excludeDomains };
+  if (!individuals) return { ...search, excludeDomains, category: "company" as const };
+  const earlier = (state.plan ?? []).filter((other) => other.provider === "exa" && other.track === "customers");
+  const position = earlier.findIndex((other) => other.query === item.query);
+  return position % 2 === 0 ? { ...search, excludeDomains, category: "personal site" as const } : { ...search, excludeDomains, includeDomains: PUBLISHING_DOMAINS };
+}
+
 /** Dedupes and applies the free deterministic screen; survivors are ordered by priority. */
 function screenAll(deps: OpportunityDeps, context: Context, state: OpportunityState) {
   const { sources, duplicates } = dedupeSources(state.found ?? []);
-  state.duplicates = duplicates;
-  state.discovered = sources.length;
+  const second = state.pass === 2;
+  const add = (before: number | undefined, value: number) => (second ? (before ?? 0) + value : value);
+  // Pass 2 never re-reads or re-assesses what pass 1 already handled.
+  const earlier = new Set((state.done ?? []).map((source) => source.key));
+  const earlierOwners = new Set((state.done ?? []).filter((source) => source.track === "customers" && source.meta.pageDomain).map((source) => ownerKey(source.url) ?? source.meta.pageDomain!));
+  state.duplicates = add(state.duplicates, duplicates);
+  state.discovered = add(state.discovered, sources.length);
   state.usage!.duplicatesAvoided += duplicates;
   const screen = screenContext(deps, context, state);
   const survivors: Array<{ source: FoundSource; score: number }> = [];
-  const byTrack: Partial<Record<ResearchTrack, number>> = {};
+  const byTrack: Partial<Record<ResearchTrack, number>> = second ? { ...(state.candidatesByTrack ?? {}) } : {};
   for (const source of sources) {
     byTrack[source.track] = (byTrack[source.track] ?? 0) + 1;
+    if (earlier.has(source.key) || (source.track === "customers" && source.meta.pageDomain && earlierOwners.has(ownerKey(source.url) ?? source.meta.pageDomain))) {
+      addRejected(state, reject(source, "duplicate", "Already assessed in the first pass."));
+      continue;
+    }
     const rejected = screenCandidate(source, screen);
     if (rejected) addRejected(state, rejected);
     else survivors.push({ source, score: priority(source, screen) });
@@ -790,18 +1000,36 @@ function screenAll(deps: OpportunityDeps, context: Context, state: OpportunitySt
     return false;
   });
   state.candidatesByTrack = byTrack;
-  state.screenedOut = sources.length - kept.length;
+  // Repeats of pass-1 candidates are screened out for free, like any other duplicate.
+  state.screenedOut = add(state.screenedOut, sources.length - kept.length);
   state.found = kept.map((item) => item.source);
   state.triaged = {};
 }
 
-/** Round-robin across tracks, keeping each track's priority order. */
-function interleave(sources: FoundSource[]): FoundSource[] {
-  const queues = RESEARCH_TRACKS.map((track) => sources.filter((source) => source.track === track));
+/**
+ * Round-robin across tracks, keeping each track's priority order. With
+ * weights, a track takes that many turns per round: named prospects are the
+ * product's core, so they get two reads for every demand or channel read,
+ * and a track with nothing left hands its turns to the others.
+ */
+function interleave(sources: FoundSource[], weights: Record<ResearchTrack, number> = { customers: 1, demand: 1, distribution: 1 }): FoundSource[] {
+  const queues = RESEARCH_TRACKS.map((track) => ({ track, items: sources.filter((source) => source.track === track) }));
   const out: FoundSource[] = [];
-  for (let index = 0; queues.some((queue) => index < queue.length); index += 1) for (const queue of queues) if (queue[index]) out.push(queue[index]);
+  const position = new Map<ResearchTrack, number>();
+  while (queues.some(({ track, items }) => (position.get(track) ?? 0) < items.length)) {
+    for (const { track, items } of queues) {
+      for (let turn = 0; turn < weights[track]; turn += 1) {
+        const index = position.get(track) ?? 0;
+        if (index >= items.length) break;
+        out.push(items[index]);
+        position.set(track, index + 1);
+      }
+    }
+  }
   return out;
 }
+
+const READ_WEIGHTS: Record<ResearchTrack, number> = { customers: 2, demand: 1, distribution: 1 };
 
 /* ---------------------------------- triage -------------------------------- */
 
@@ -855,12 +1083,19 @@ function selectForAssessment(deps: OpportunityDeps, state: OpportunityState) {
       addRejected(state, reject(source, reason, "Screened out from its search result before reading."));
     } else kept.push(source);
   }
-  state.triagedOut = triagedOut;
-  const assessCapacity = Math.min(limits.sourcesAssessed, Math.max(0, limits.llmCalls - 1 - state.usage!.llmCalls) * ASSESS_BATCH);
-  let readBudget = Math.max(0, limits.scrapes - state.usage!.firecrawlScrapes);
+  const second = state.pass === 2;
+  state.triagedOut = second ? (state.triagedOut ?? 0) + triagedOut : triagedOut;
+  const alreadyAssessed = (state.done ?? []).length;
+  // Pass 1 leaves model calls for the follow-up plan, its assessment and the synthesis when a second pass is possible.
+  const held = !second && heldForSecondPass(limits).searches > 0;
+  const callsKept = held ? 4 : 1;
+  const assessCapacity = Math.min(limits.sourcesAssessed - alreadyAssessed, Math.max(0, limits.llmCalls - callsKept - state.usage!.llmCalls) * ASSESS_BATCH);
+  const readsLeft = Math.max(0, limits.scrapes - prospectReadsUsed(state.usage!));
+  // Pass 1 keeps about a quarter of the prospect reads for a second pass.
+  let readBudget = held ? readsLeft - Math.floor(limits.scrapes / 4) : readsLeft;
   const selected: FoundSource[] = [];
   let notAssessed = 0;
-  for (const source of interleave(kept)) {
+  for (const source of interleave(kept, READ_WEIGHTS)) {
     const needsRead = needsPageRead(source.provider);
     if (selected.length >= assessCapacity || (needsRead && readBudget <= 0)) {
       notAssessed += 1;
@@ -870,7 +1105,7 @@ function selectForAssessment(deps: OpportunityDeps, state: OpportunityState) {
     if (needsRead) readBudget -= 1;
     selected.push(source);
   }
-  state.eligibleNotAssessed = notAssessed;
+  state.eligibleNotAssessed = second ? (state.eligibleNotAssessed ?? 0) + notAssessed : notAssessed;
   state.found = selected;
   state.selected = selected.map((source) => source.key);
   state.reads = {};
@@ -933,7 +1168,8 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
     }
   };
 
-  for (let index = 0; index < pending.length; index += 2) {
+  const width = limitsFor(deps).readConcurrency;
+  for (let index = 0; index < pending.length; index += width) {
     if (timeLeft(deps) < RESERVE_MS) break;
     // While Firecrawl cools down, wait in short slices: a throttle is not a failed page.
     const cooling = firecrawlCooldownUntil - Date.now();
@@ -942,7 +1178,7 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
       await sleep(Math.min(cooling, MAX_BACKOFF_MS));
       if (firecrawlCooldownUntil > Date.now()) break;
     }
-    await Promise.all(pending.slice(index, index + 2).map(read));
+    await Promise.all(pending.slice(index, index + width).map(read));
     if (throttled) break;
   }
   const done = (state.found ?? []).every((source) => !needsPageRead(source.provider) || state.reads![source.key]);
@@ -957,7 +1193,7 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
   }
   if (Object.values(state.reads).includes("failed")) addLimitation(state, "Some pages couldn't be read, so they weren't assessed.");
   state.found = kept;
-  state.fetched = kept.length;
+  state.fetched = state.pass === 2 ? (state.fetched ?? 0) + kept.length : kept.length;
   return true;
 }
 
@@ -1026,6 +1262,8 @@ async function assessStep(deps: OpportunityDeps, context: Context, state: Opport
   state.assessments ??= {};
   const sources = state.found ?? [];
   let pending = sources.map((source, index) => ({ id: sourceId(index), source })).filter((item) => !state.assessments![item.source.key]);
+  // Two batches at once: assessment is the slowest model work, and batches are independent.
+  const ASSESS_CONCURRENCY = 2;
   while (pending.length > 0) {
     if (Object.keys(state.assessments).length > 0 && timeLeft(deps) < ASSESS_RESERVE_MS) return false;
     // One model call stays reserved for the market synthesis.
@@ -1034,27 +1272,36 @@ async function assessStep(deps: OpportunityDeps, context: Context, state: Opport
       for (const item of pending) state.assessments[item.source.key] = { skipped: true };
       return true;
     }
-    const batch = pending.slice(0, ASSESS_BATCH);
-    let data: { assessments: RawAssessment[] };
-    try {
-      data = await callModel(deps, context, state, {
+    const spare = Math.max(1, limits.llmCalls - 1 - state.usage!.llmCalls);
+    const batches = Array.from({ length: Math.min(ASSESS_CONCURRENCY, spare) }, (_, index) => pending.slice(index * ASSESS_BATCH, (index + 1) * ASSESS_BATCH)).filter((batch) => batch.length > 0);
+    const outcomes = await Promise.allSettled(batches.map((batch) =>
+      callModel<{ assessments: RawAssessment[] }>(deps, context, state, {
         schema: assessmentSchema,
         name: "opportunity_assessment",
         messages: assessmentMessages(context.brief, state.strategy!, state.competitors ?? [], batch),
         maxOutputTokens: 9_000,
         temperature: 0.1,
         timeoutMs: 50_000,
-      });
-    } catch (error) {
-      if (toAppError(error).code !== "budget_exceeded") throw error;
+      }),
+    ));
+    let budgetOut = false;
+    for (const [index, outcome] of outcomes.entries()) {
+      const batch = batches[index];
+      if (outcome.status === "rejected") {
+        if (toAppError(outcome.reason).code !== "budget_exceeded") throw outcome.reason;
+        budgetOut = true;
+        continue;
+      }
+      for (const item of batch) {
+        state.assessments[item.source.key] = outcome.value.assessments.find((assessment) => assessment.sourceId.trim().toUpperCase() === item.id) ?? { missing: true };
+      }
+    }
+    pending = pending.filter((item) => !state.assessments![item.source.key]);
+    if (budgetOut) {
       addLimitation(state, "The model budget ran out before every selected source was assessed.");
       for (const item of pending) state.assessments[item.source.key] = { skipped: true };
       return true;
     }
-    for (const item of batch) {
-      state.assessments[item.source.key] = data.assessments.find((assessment) => assessment.sourceId.trim().toUpperCase() === item.id) ?? { missing: true };
-    }
-    pending = pending.filter((item) => !state.assessments![item.source.key]);
   }
   return true;
 }
@@ -1070,7 +1317,7 @@ const PEOPLE_RELATIONS = new Set(["person_with_need", "individual_fit"]);
  * Returns false when the step should continue in another request.
  */
 async function enrichPeople(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<boolean> {
-  const targets = (state.found ?? []).filter((source) => {
+  const targets = assessedSources(state).filter((source) => {
     const raw = state.assessments?.[source.key] as RawAssessment | undefined;
     return source.provider === "hackernews" && source.author && !source.meta.profiles && raw && typeof raw === "object" && "relation" in raw && PEOPLE_RELATIONS.has(raw.relation);
   });
@@ -1115,7 +1362,8 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
   const opportunities: Opportunity[] = [];
   let assessed = 0;
   const assessedByTrack: Partial<Record<ResearchTrack, number>> = {};
-  for (const source of state.found ?? []) {
+  if (state.passNote) addLimitation(state, state.passNote);
+  for (const source of assessedSources(state)) {
     const raw = state.assessments?.[source.key] as RawAssessment | { missing: true } | { skipped: true } | undefined;
     if (raw && "skipped" in raw) {
       addRejected(state, reject(source, "not_assessed", "The model budget ran out."));
@@ -1229,7 +1477,7 @@ export type OpportunityView = {
 };
 
 export function toOpportunityView(run: ResearchRun): OpportunityView {
-  const state = parseState(run.state);
+  const state = viewState(run.state);
   const result = run.status === "completed" ? opportunityResearchSchema.safeParse(run.result) : null;
   const outdated = run.status === "completed" && !result?.success && (run.result as { version?: unknown } | null)?.version !== OPPORTUNITY_SCHEMA_VERSION;
   const phase: OpportunityView["phase"] = run.step === "plan" ? (state.phase ?? "strategy") : run.step === "read" ? (state.readPhase === "read" ? "read" : "triage") : run.step === "assess" && state.assessDone ? "market" : run.step;

@@ -79,3 +79,60 @@ describe("benchmark meter", () => {
     meter.restore();
   });
 });
+describe("concurrent budget reservations", () => {
+  it("counts outstanding requests before allowing another paid request", async () => {
+    const pending: Array<(response: Response) => void> = [];
+
+    const target = {
+      fetch: (() => new Promise<Response>((resolve) => {
+        pending.push(resolve);
+      })) as typeof fetch,
+    };
+
+    const meter = installMeter({
+      ...caps,
+      modelRequests: 10,
+      budgetUsd: 0.05,
+    }, target);
+
+    const model = () => target.fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent",
+      post({
+        contents: [],
+        generationConfig: { maxOutputTokens: 20_000 },
+      }),
+    );
+
+    const first = model();
+
+    await expect(model()).rejects.toThrow(/money ceiling/);
+    expect(pending).toHaveLength(1);
+
+    pending[0](Response.json({
+      usageMetadata: {
+        promptTokenCount: 1000,
+        candidatesTokenCount: 500,
+        thoughtsTokenCount: 100,
+      },
+    }));
+
+    await first;
+
+    const second = model();
+
+    expect(pending).toHaveLength(2);
+    await expect(model()).rejects.toThrow(/money ceiling/);
+
+    pending[1](Response.json({
+      usageMetadata: {
+        promptTokenCount: 1000,
+        candidatesTokenCount: 500,
+      },
+    }));
+
+    await second;
+    expect(meter.totals().estimatedUsd).toBeLessThan(0.05);
+
+    meter.restore();
+  });
+});

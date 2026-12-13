@@ -245,12 +245,13 @@ export const EXA_SEARCH_URL = "https://api.exa.ai/search";
 
 /**
  * One Exa search. POST /search with x-api-key (docs.exa.ai/reference/search).
- * category "company" returns company homepages; it rejects date filters, so
- * none are sent. No contents are requested: base price, and nothing of
+ * category "company" returns company homepages and "personal site" returns
+ * individuals' own sites (both documented at docs.exa.ai/reference/search,
+ * read 2026-12-13); "company" rejects date filters, so none are sent. No contents are requested: base price, and nothing of
  * Exa's own text reaches the founder.
  */
 export async function searchExa(
-  search: ProviderSearch & { excludeDomains: string[]; category?: "company"; includeDomains?: string[] },
+  search: ProviderSearch & { excludeDomains: string[]; category?: "company" | "personal site"; includeDomains?: string[] },
   deps: ProviderDeps & { apiKey?: string } = {},
 ): Promise<FoundSource[]> {
   const apiKey = deps.apiKey ?? getExaApiKey();

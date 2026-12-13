@@ -33,7 +33,7 @@ const RULES: Array<{ type: SubpageType; segment: RegExp; title?: RegExp }> = [
   { type: "use_cases", segment: /^(?:use-?cases?|solutions?|industries|industry|for-[a-z0-9-]+|who-its-for|teams|roles|enterprise)$/, title: /\buse cases?\b|\bsolutions? for\b/i },
   { type: "customers", segment: /^(?:customers?|case-stud(?:y|ies)|customer-stories|stories|success-stories|testimonials|showcase|wall-of-love|reviews)$/, title: /\bcase stud|customer stor/i },
   { type: "integrations", segment: /^(?:integrations?|apps|marketplace|connectors?|plugins|extensions|ecosystem)$/ },
-  { type: "features", segment: /^(?:features?|product|products|platform|how-it-works|tour|capabilities|overview|why-[a-z0-9-]+)$/, title: /\bfeatures\b|\bhow it works\b/i },
+  { type: "features", segment: /^(?:features?|product|products|platform|how-it-works|tour|capabilities|overview|why-[a-z0-9-]+|examples?|demo|sample(?:-[a-z0-9-]+)?|walkthrough)$/, title: /\bfeatures\b|\bhow it works\b|\bsee an example\b|\bsample report\b/i },
   { type: "docs", segment: /^(?:docs?|documentation|developers?|api|api-reference|reference|quickstart|getting-started)$/ },
   { type: "about", segment: /^(?:about|about-us|company|our-story|story|mission|team)$/ },
   { type: "faq", segment: /^(?:faqs?|frequently-asked-questions|questions)$/ },
@@ -80,7 +80,7 @@ export type PageCandidate = {
 export function classifyUrl(
   raw: string,
   home: URL,
-  options: { linked: boolean; title?: string | null } = { linked: false },
+  options: { linked: boolean; title?: string | null; untyped?: boolean } = { linked: false },
 ): PageCandidate | null {
   let url: URL;
   try {
@@ -130,6 +130,8 @@ export function classifyUrl(
     const byTitle = RULES.find((rule) => rule.title?.test(options.title ?? ""));
     if (byTitle) return { url: normalise(url), type: byTitle.type, linked: options.linked, depth: 1 };
   }
+  // A product page under a name of the site's own choosing ("/how", "/inside"): read as a features page.
+  if (options.untyped && options.linked && !second) return { url: normalise(url), type: "features", linked: true, depth: 1 };
   return null;
 }
 
@@ -178,6 +180,19 @@ export function selectPages(
     if (picked.length >= budget) break;
     const next = ranked.find((candidate) => candidate.type === type && !picked.includes(candidate));
     if (next) picked.push(next);
+  }
+  // Sites that name their pages their own way would otherwise be judged on the homepage alone:
+  // fall back to up to two shallow pages the homepage links to (never legal, login, blog or careers pages).
+  if (picked.length < 2) {
+    const taken = new Set(picked.map((candidate) => candidate.url.replace(/^https?:\/\/(?:www\.)?/, "")));
+    const extra = links
+      .map((link) => classifyUrl(link.url, home, { linked: link.linked, title: link.title, untyped: true }))
+      .filter((candidate): candidate is PageCandidate => candidate !== null && !samePage(candidate.url, home.href) && !taken.has(candidate.url.replace(/^https?:\/\/(?:www\.)?/, "")))
+      .sort((a, b) => a.url.length - b.url.length);
+    for (const candidate of extra) {
+      if (picked.length >= Math.min(budget, 2)) break;
+      if (!picked.some((other) => samePage(other.url, candidate.url))) picked.push(candidate);
+    }
   }
   return picked;
 }

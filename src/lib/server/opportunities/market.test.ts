@@ -118,13 +118,21 @@ describe("buyer models", () => {
     expect(quotas.demand.firecrawl_web).toBeGreaterThanOrEqual(1);
   });
 
-  it("keeps Exa company search for business buyers", () => {
-    expect(sourcePolicy("business_saas", true, true).exa.tracks).toEqual(["customers", "distribution"]);
+  it("keeps every source-policy reason within the stored strategy's limit", () => {
+    for (const archetype of ["developer_infrastructure", "business_saas", "local_business", "consumer_app", "prosumer_tool", "marketplace"] as const) {
+      for (const developer of [true, false]) for (const exa of [true, false]) {
+        for (const item of Object.values(sourcePolicy(archetype, developer, exa))) expect(item.reason.length).toBeLessThanOrEqual(300);
+      }
+    }
+  });
+
+  it("uses Exa for business buyers' companies, discussions and partners", () => {
+    expect(sourcePolicy("business_saas", true, true).exa.tracks).toEqual(["customers", "demand", "distribution"]);
     expect(sourcePolicy("business_saas", false, false).exa.tracks).toEqual([]);
   });
 
   it("lets the founder correct who pays", () => {
-    const proposal = { archetype: "business_saas", developerAudience: false, businessModel: "", buyer: "trader", endUser: "trader", buyingProcess: "", maturity: "", workflows: [], acquisitionChannels: [], segments: [{ name: "Trading desks", workflow: "w", evidenceToLookFor: "e" }], categoryTerms: [], competitors: [], manualSubstitutes: [] } as Parameters<typeof buildStrategy>[0];
+    const proposal = { archetype: "business_saas", developerAudience: false, businessModel: "", buyer: "trader", endUser: "trader", buyingProcess: "", maturity: "", workflows: [], acquisitionChannels: [], segments: [{ name: "Trading desks", workflow: "w", evidenceToLookFor: "e" }], categoryTerms: [], competitors: [], manualSubstitutes: [], coreJob: "", coreJobBasis: "inferred", adjacentCategories: [], unsuitable: [], adoptionRequirements: [] } as Parameters<typeof buildStrategy>[0];
     const prosumer = buildStrategy(proposal, { ...brief, customerType: "prosumers", developerFacing: false } as ProductBrief, true).strategy;
     expect(prosumer.archetype).toBe("prosumer_tool");
     // Segments are kept: for individuals they describe kinds of people to find.

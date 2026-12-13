@@ -10,6 +10,7 @@ import {
   type NamedPerson,
   type ProfileKind,
   type Prospect,
+  type ProspectAssessment,
   type Opportunity,
   type OpportunityLabel,
   type RejectedCandidate,
@@ -205,12 +206,14 @@ function effectiveTrack(source: FoundSource, raw: RawAssessment): ResearchTrack 
 function capabilityTerms(text: string): Set<string> {
   const terms = topicTerms([text]);
   for (const match of text.matchAll(/\b[A-Z]{2,5}\b/g)) terms.add(match[0].toLowerCase());
+  // Public pages often spell a compound task differently from a product page.
+  if (/\bwaiting?\s+list\b/i.test(text)) terms.add("waitlist");
   return terms;
 }
 
 function matchCapabilities(raw: RawAssessment, brief: ProductBrief, statedNeed: string) {
   const byId = new Map(brief.capabilities.map((item) => [item.id, item]));
-  const needTerms = topicTerms([statedNeed]);
+  const needTerms = capabilityTerms(statedNeed);
   const needWords = new Set(statedNeed.toLowerCase().split(/[^\p{L}\p{N}]+/u));
   return [...new Set(raw.matchedCapabilityIds.map((id) => id.trim().toUpperCase()))]
     .flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
@@ -247,11 +250,74 @@ function ageLine(age: number | null): string {
   return age <= 60 ? `Posted ${age} days ago` : `Posted about ${Math.round(age / 30)} months ago`;
 }
 
+/** The model's fit judgement; older assessments without one take it from solvesStatedProblem. */
+function fitLevelOf(raw: RawAssessment): "strong" | "moderate" | "weak" | "none" {
+  if (raw.fitLevel) return raw.fitLevel;
+  return raw.solvesStatedProblem === "yes" ? "strong" : raw.solvesStatedProblem === "partly" ? "moderate" : "none";
+}
+
+/**
+ * A defensible connection when the page doesn't use the capability's own words:
+ * the quoted activity must share a workflow term with the strategy (the matched
+ * segment's workflow, the product's workflows or its core job) that is not just
+ * an industry word, and the model's bridge must point at a real capability.
+ * Belonging to an industry is never enough.
+ */
+export function bridgedCapabilities(raw: RawAssessment, brief: ProductBrief, strategy: ResearchStrategy): ProductBrief["capabilities"] {
+  const bridge = (raw.fitBridge ?? "").trim();
+  if (!bridge) return [];
+  const segment = strategy.segments.find((item) => item.id === (raw.segmentId ?? "").trim().toUpperCase());
+  const workflowTerms = topicTerms([...(segment ? [segment.workflow, segment.evidenceToLookFor] : []), ...strategy.workflows, strategy.coreJob ?? ""]);
+  // Words that only name who the segment is (e.g. "agencies") describe an industry, not an activity.
+  const industryOnly = new Set([...topicTerms(strategy.segments.map((item) => item.name))].filter((term) => !workflowTerms.has(term)));
+  const activity = topicTerms([raw.quote, raw.problem]);
+  if (![...activity].some((term) => workflowTerms.has(term) && !industryOnly.has(term))) return [];
+  const byId = new Map(brief.capabilities.map((item) => [item.id, item]));
+  const bridgeTerms = topicTerms([bridge]);
+  const upper = bridge.toUpperCase();
+  return [...new Set(raw.matchedCapabilityIds.map((id) => id.trim().toUpperCase()))]
+    .flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))
+    .filter((capability) => new RegExp(`\\b${capability.id}\\b`).test(upper) || [...capabilityTerms(capability.text)].some((term) => bridgeTerms.has(term)))
+    .slice(0, 2);
+}
+
+/** How reliable the supporting source is, with the reasons. */
+function confidenceOf(input: { identity: Opportunity["subject"]["identity"]; age: number | null; companyPage: boolean; reachable: boolean; maxAgeDays?: number }): ProspectAssessment["confidence"] {
+  const reasons = ["Quote verified word for word on the source"];
+  let score = 1;
+  if (input.identity === "named_on_own_site") {
+    score += 1;
+    reasons.push("Name confirmed on their own page");
+  } else if (input.identity === "handle") {
+    score += 0.5;
+    reasons.push("Identified by a platform account");
+  } else if (input.identity === "domain_only") {
+    reasons.push("Identified by domain only");
+  } else {
+    score += 1;
+    reasons.push("The channel's own page");
+  }
+  if (input.age !== null && input.age <= (input.maxAgeDays ?? 365)) {
+    score += 1;
+    reasons.push(input.age <= 60 ? `Written ${input.age} days ago` : `Written about ${Math.round(input.age / 30)} months ago`);
+  } else if (input.age === null && input.companyPage) {
+    score += 0.5;
+    reasons.push("A current company page (undated)");
+  } else {
+    reasons.push(input.age === null ? "Publication date unknown" : "Older than a year");
+  }
+  if (input.reachable) score += 0.5;
+  return { level: score >= 3 ? "high" : score >= 2 ? "medium" : "low", reasons: reasons.slice(0, 4) };
+}
+
+const NO_INTENT: ProspectAssessment["intent"] = { level: "none", explanation: "They haven't asked for anything: this is a fit with your buyer, not demand." };
+
 type Common = {
   source: FoundSource;
   raw: RawAssessment;
   context: QualifyContext;
   matched: ReturnType<typeof matchCapabilities>;
+  fit: "strong" | "moderate";
   compatibility: Opportunity["compatibility"];
   age: number | null;
   evidence: EvidenceItem[];
@@ -302,20 +368,46 @@ export function qualify(source: FoundSource, raw: RawAssessment | undefined, con
   const excluded = brief.excludedIndustries.find((item) => normalizeForMatch(item).length >= 3 && industryText.includes(normalizeForMatch(item)));
   if (excluded) return reject(source, "excluded_by_founder", excluded);
 
-  // Does the product solve this specific problem?
+  // Does the product help with what they show (customers) or solve what they ask (demand)?
   const statedNeed = [raw.quote, raw.intentQuote, raw.problem].join(" ");
-  const matched = matchCapabilities(raw, brief, statedNeed);
-  if (track !== "distribution") {
-    // A business account is worth contacting only if the product improves the workflow it shows, not part of it.
-    if (track === "customers" && raw.solvesStatedProblem === "partly") return reject(source, "workflow_without_fit", clip(raw.fitExplanation || "The product only partly improves the workflow their page shows.", 280));
+  const lexical = matchCapabilities(raw, brief, statedNeed);
+  let matched = lexical;
+  let fit: "strong" | "moderate" = "moderate";
+  if (track === "customers") {
+    // Fit is judged from what their own page shows them doing; they need not name the task or ask for anything.
+    const judged = fitLevelOf(raw);
+    // A stated requirement the product can't meet ends it, however good the fit looks.
+    if (raw.solvesStatedProblem === "no" && raw.cannotSatisfy.trim()) return reject(source, "incompatible", clip(raw.cannotSatisfy, 280));
+    if (judged === "weak") return reject(source, "workflow_without_fit", "Only their industry or audience matches; their page shows no workflow the product improves.");
+    if (judged === "none") return reject(source, "workflow_without_fit", clip(raw.fitExplanation || "The product doesn't improve what their page shows.", 280));
+    // A page showing the task is already completed, with no visible friction or
+    // named alternative, is only category overlap. It gives no reason to act.
+    if (judged === "moderate" && raw.solvesStatedProblem === "partly" && !raw.existingSolution.trim()
+      && /\balready\b/i.test(`${raw.fitExplanation} ${raw.uncertainty}`)
+      && !/\b(?:manual|by hand|phone|spreadsheet|email us|wait(?:ing)? list|no.show|slow|cost|fee|problem)\b/i.test(raw.quote)) {
+      return reject(source, "workflow_without_fit", "Their page shows the workflow already works and no unmet need is visible.");
+    }
+    if (matched.length === 0) matched = bridgedCapabilities(raw, brief, context.strategy);
+    if (matched.length === 0) return reject(source, "workflow_without_fit", "No specific activity on their page connects to a capability of the product.");
+    fit = judged === "strong" && lexical.length > 0 && raw.solvesStatedProblem === "yes" ? "strong" : "moderate";
+  } else if (track === "demand") {
     if (raw.solvesStatedProblem === "no") return reject(source, "incompatible", clip(raw.cannotSatisfy || "The product wouldn't solve the stated problem.", 280));
+    // An accessory integration is not the thing the author asked to buy.
+    // For example, calendar sync does not make booking software a video
+    // consultation platform. Require that central modality as a capability.
+    if (/\b(?:video consultations?|telehealth sessions?|video conferencing)\b/i.test(raw.intentQuote || raw.quote)
+      && !brief.capabilities.some((capability) => /\b(?:video consultations?|telehealth|video conferencing)\b/i.test(capability.text))) {
+      return reject(source, "incompatible", "The requested video consultation capability is not in the product.");
+    }
     if (matched.length === 0) return reject(source, "workflow_without_fit", "None of the product's capabilities addresses the stated need.");
   }
-  const compatibility: Opportunity["compatibility"] = raw.solvesStatedProblem === "yes" && matched.length > 0 && !raw.cannotSatisfy.trim() ? "direct" : "partial";
+  const compatibility: Opportunity["compatibility"] = track === "customers"
+    ? fit === "strong" && !raw.cannotSatisfy.trim() ? "direct" : "partial"
+    : raw.solvesStatedProblem === "yes" && matched.length > 0 && !raw.cannotSatisfy.trim() ? "direct" : "partial";
 
   const age = ageInDays(source.publishedAt, context.now);
   const evidence: EvidenceItem[] = [evidenceItem(source, raw.quote, track === "customers" ? "workflow" : track === "demand" ? "need" : "audience", context.retrievedAt)];
-  const common: Common = { source, raw, context, matched, compatibility, age, evidence };
+  const common: Common = { source, raw, context, matched, fit, compatibility, age, evidence };
   if (track === "demand") return qualifyDemand(common);
   if (track === "customers" && raw.relation === "individual_fit") return qualifyIndividual(common);
   if (track === "customers") return qualifyCustomer(common);
@@ -443,6 +535,14 @@ function qualifyDemand({ source, raw, context, matched, compatibility, age, evid
       messageDraft: draft,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
       prospect: demandProspect(source, subject, raw, signal),
+      assessment: {
+        fit: { level: compatibility === "direct" ? "strong" : "moderate", explanation: clip(guardClaims(raw.fitExplanation).text || (compatibility === "direct" ? "The product solves the problem they describe." : "The product helps with part of what they describe."), 400) },
+        intent: {
+          level: buyingIntent === "stated" ? "budget_stated" : signal === "explicit_evaluation" || signal === "alternative_seeking" ? "seeking_solution" : "problem_stated",
+          explanation: clip(`${SIGNAL_LINE[signal]}${buyingIntent === "stated" ? ", and mentions paying" : ""}.`, 300),
+        },
+        confidence: confidenceOf({ identity: subject.identity, age, companyPage: false, reachable: source.provider !== "hackernews" || Boolean(source.meta.profiles?.length), maxAgeDays: 180 }),
+      },
     },
   };
 }
@@ -521,7 +621,7 @@ export const AUTOMATED_AUTHOR = /\b(?:I am|I'm|is|am)\s+an?\s+(?:autonomous|auto
 /** The author sells the job the product does (an audit, an agency service): a competitor or partner, not a buyer. */
 const SELLS_SERVICE = /\b(?:book|hire me|offering|I offer|get your|claim your|free)\b[^.\n]{0,40}\b(?:audits?|consult(?:ation|ing)?|done[- ]for[- ]you|teardowns?)\b/i;
 
-function qualifyIndividual({ source, raw, context, matched, compatibility, evidence }: Common): Outcome {
+function qualifyIndividual({ source, raw, context, matched, fit, compatibility, evidence }: Common): Outcome {
   if (AUTOMATED_AUTHOR.test(source.body ?? "")) return reject(source, "unverified_identity", "The author describes itself as an automated agent, not a person.");
   const offered = (source.body ?? "").match(SELLS_SERVICE);
   if (offered && context.strategy.workflows.some((workflow) => normalizeForMatch(offered[0]).split(" ").some((word) => word.length > 4 && normalizeForMatch(workflow).includes(word.slice(0, 5))))) {
@@ -536,7 +636,6 @@ function qualifyIndividual({ source, raw, context, matched, compatibility, evide
     if (candidate.length >= 2 && candidate.length <= 120 && pageText.includes(normalizeForMatch(candidate))) name = candidate;
   }
   if (!name) return reject(source, "unverified_identity", "The page doesn't name its author.");
-  if (compatibility !== "direct" && matched.length === 0) return reject(source, "workflow_without_fit", "None of the product's capabilities addresses what they describe.");
 
   const website = personalSite(source);
   const profiles = profileLinks(source);
@@ -574,7 +673,7 @@ function qualifyIndividual({ source, raw, context, matched, compatibility, evide
       evidence: evidence.slice(0, 4),
       compatibility,
       matchedCapabilities: matched.map((item) => clip(item.text, 300)),
-      fitExplanation: clip(`Their own writing describes this workflow. ${context.brief.name} lists ${matched.map((item) => item.text).join(", ") || "related capabilities"}. Whether they want another tool is unverified.`, 500),
+      fitExplanation: clip(`${guardClaims(raw.fitBridge ?? "").text || "Their own writing describes this workflow."} ${context.brief.name} lists ${matched.map((item) => item.text).join(", ") || "related capabilities"}. Whether they want another tool is unverified.`, 500),
       limitations: raw.cannotSatisfy.trim() ? [clip(raw.cannotSatisfy, 300)] : [],
       recency: recencyLabel(age),
       ageDays: age,
@@ -594,6 +693,11 @@ function qualifyIndividual({ source, raw, context, matched, compatibility, evide
       messageDraft: draft,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
       prospect: { kind: "person", name: clip(name, 160), description: describe(raw), website, profiles: profiles.slice(0, 8), people: [], basis: "inferred_fit" },
+      assessment: {
+        fit: { level: fit, explanation: clip(guardClaims(raw.fitBridge ?? "").text || guardClaims(raw.fitExplanation).text || "Their own writing shows a workflow the product helps with.", 400) },
+        intent: NO_INTENT,
+        confidence: confidenceOf({ identity: subject.identity, age, companyPage: false, reachable: Boolean(reachable) }),
+      },
     },
   };
 }
@@ -602,7 +706,7 @@ function qualifyIndividual({ source, raw, context, matched, compatibility, evide
  * Track A: potential customers
  * ------------------------------------------------------------------------- */
 
-function qualifyCustomer({ source, raw, context, matched, compatibility, evidence }: Common): Outcome {
+function qualifyCustomer({ source, raw, context, matched, fit, compatibility, evidence }: Common): Outcome {
   const { competitors } = context;
   const domain = source.meta.pageDomain ?? "";
   if (!domain) return reject(source, "unverified_identity");
@@ -634,7 +738,7 @@ function qualifyCustomer({ source, raw, context, matched, compatibility, evidenc
   const people = verifiedPeople(raw, source);
   const reasons = [
     hiring ? "Hiring for this workflow (their own job listing)" : "Their own site shows the workflow",
-    compatibility === "direct" ? "The product addresses that workflow directly" : "The product helps with part of the workflow",
+    fit === "strong" ? "The product addresses that workflow directly" : "Moderate fit: the product helps with a workflow their page shows",
     ...(switching ? [`Uses ${switching.name} today (named on their site)`] : existingSolution ? [`Uses ${existingSolution} today (named on their site)`] : []),
     ...(vendorInPlace ? ["Capped: they already buy a tool for this, so it's a switching sale"] : selfRun ? ["They run this themselves today"] : []),
     subject.identity === "named_on_own_site" ? "Identity confirmed on their own site" : "Identified by domain only",
@@ -663,7 +767,7 @@ function qualifyCustomer({ source, raw, context, matched, compatibility, evidenc
       evidence: evidence.slice(0, 4),
       compatibility,
       matchedCapabilities: matched.map((item) => clip(item.text, 300)),
-      fitExplanation: clip(`Their site describes this workflow. ${context.brief.name} lists ${matched.map((item) => item.text).join(", ")} as relevant capabilities. Whether the team needs another tool is unverified.`, 500),
+      fitExplanation: clip(`${guardClaims(raw.fitBridge ?? "").text || "Their site describes this workflow."} ${context.brief.name} lists ${matched.map((item) => item.text).join(", ")} as relevant capabilities. Whether the team needs another tool is unverified.`, 500),
       limitations: raw.cannotSatisfy.trim() ? [clip(raw.cannotSatisfy, 300)] : [],
       recency: "unknown",
       ageDays: null,
@@ -699,6 +803,11 @@ function qualifyCustomer({ source, raw, context, matched, compatibility, evidenc
         profiles: profileLinks(source),
         people,
         basis: "inferred_fit",
+      },
+      assessment: {
+        fit: { level: fit, explanation: clip(guardClaims(raw.fitBridge ?? "").text || "Their site shows a workflow the product helps with.", 400) },
+        intent: hiring ? { level: "none", explanation: "Hiring for this workflow shows it matters to them, but they haven't asked for a product." } : NO_INTENT,
+        confidence: confidenceOf({ identity: subject.identity, age: null, companyPage: true, reachable: contactRoute !== null || people.length > 0 }),
       },
     },
   };
@@ -804,6 +913,11 @@ function qualifyChannel({ source, raw, context, evidence, age }: Common): Outcom
       action: { kind: action.kind, summary: clip(guardClaims(raw.actionSummary).text || "Follow the route the page describes.", 400), caution: action.caution },
       messageDraft: null,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+      assessment: {
+        fit: { level: audienceMatch === "yes" && overlap >= 3 ? "strong" : "moderate", explanation: clip(audienceFit, 400) },
+        intent: { level: "none", explanation: "A channel that reaches your buyers, not a buyer." },
+        confidence: confidenceOf({ identity: source.provider === "github" ? "handle" : "channel_page", age, companyPage: true, reachable: submission === "verified" }),
+      },
     },
   };
 }

@@ -6,7 +6,7 @@ import { ArrowUpRight, Bookmark, BookmarkCheck } from "lucide-react";
 import { CopyButton } from "@/components/workspace/copy-button";
 import { Drawer } from "@/components/workspace/drawer";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
-import { LABEL_TEXT, type Opportunity } from "@/lib/intelligence/opportunities";
+import { CONFIDENCE_TEXT, FIT_TEXT, INTENT_TEXT, LABEL_TEXT, type Opportunity } from "@/lib/intelligence/opportunities";
 import { CATEGORY_LABELS, categoryOf } from "@/lib/workspace/opportunity-categories";
 import { BasisBadge, ProspectDetails } from "@/components/workspace/opportunities/prospect-identity";
 
@@ -93,10 +93,11 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved
           </section>
 
           <section className="grid gap-3 sm:grid-cols-2">
-            <Fact title="Product fit">{item.compatibility === "direct" ? "Direct" : "Partial"}{item.matchedCapabilities.length ? `: ${item.matchedCapabilities.join("; ")}` : ""}</Fact>
+            <Fact title="Product fit">{item.assessment ? FIT_TEXT[item.assessment.fit.level] : item.compatibility === "direct" ? "Direct" : "Partial"}{item.matchedCapabilities.length ? `: ${item.matchedCapabilities.join("; ")}` : ""}</Fact>
             <Fact title="Buying intent">
-              {item.track === "demand" ? (item.demand?.buyingIntent === "stated" ? "Stated in the source" : "Not stated. A problem is not a purchase decision.") : item.track === "customers" ? "Not shown. They fit your buyer; they haven’t asked for this." : "Not applicable: a channel, not a buyer."}
+              {item.assessment ? `${INTENT_TEXT[item.assessment.intent.level]}. ${item.assessment.intent.explanation}` : item.track === "demand" ? (item.demand?.buyingIntent === "stated" ? "Stated in the source" : "Not stated. A problem is not a purchase decision.") : item.track === "customers" ? "Not shown. They fit your buyer; they haven’t asked for this." : "Not applicable: a channel, not a buyer."}
             </Fact>
+            <Fact title="Evidence confidence">{item.assessment ? `${CONFIDENCE_TEXT[item.assessment.confidence.level]}. ${item.assessment.confidence.reasons.join("; ")}` : "Not assessed in this saved result. Check the cited source."}</Fact>
           </section>
 
           <section>

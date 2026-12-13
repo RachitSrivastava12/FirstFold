@@ -123,6 +123,23 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
     // Every limit, the money ceiling included, is in force before the first request.
     const meter = installMeter(caps);
     const started = Date.now();
+    mkdirSync(".eval-output", { recursive: true });
+    const checkpointPath = `.eval-output/${name}-${new Date().toISOString().replace(/[:.]/g, "-")}.checkpoint.json`;
+
+    const checkpoint = () => {
+      writeFileSync(checkpointPath, JSON.stringify({
+        benchmark: name,
+        elapsedMs: Date.now() - started,
+        meter: {
+          totals: meter.totals(),
+          refusals: meter.refusals,
+          ledger: meter.ledger,
+        },
+      }, null, 2));
+    };
+
+    checkpoint();
+    const checkpointTimer = setInterval(checkpoint, 1000);
     try {
       const website = await resolveSafeWebsite(benchmark.url);
       const store = new MemoryAnalysisStore();
@@ -142,7 +159,7 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
       const modelLeft = caps.modelRequests - meter.totals().modelRequests;
       const limits = { ...benchmark.research, llmCalls: Math.max(3, modelLeft), hardBudgetUsd: caps.budgetUsd };
       const researchStarted = Date.now();
-      const run = await runOpportunityResearchToCompletion({ store, limits }, id, owner);
+      const run = await runOpportunityResearchToCompletion({ store, limits, bypassCache: true }, id, owner);
       const view = toOpportunityView(run!);
       const researchMs = Date.now() - researchStarted;
 
@@ -155,7 +172,12 @@ describe.skipIf(!approved)("LIVE opportunity research benchmark", () => {
       console.log(`Report: ${base}.md\nData:   ${base}.json\nMeter: ${JSON.stringify(totals)}\nRefusals: ${meter.refusals.length}`);
       if (!view.result) throw new Error(`Research failed: ${JSON.stringify(view.error)}`);
     } finally {
-      meter.restore();
+      clearInterval(checkpointTimer);
+      try {
+        checkpoint();
+      } finally {
+        meter.restore();
+      }
     }
   });
 });

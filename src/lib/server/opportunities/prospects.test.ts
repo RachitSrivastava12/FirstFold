@@ -21,7 +21,7 @@ function page(url: string, body: string, meta: FoundSource["meta"] = {}): FoundS
     meta: { pageDomain: new URL(url).hostname.split(".").slice(-2).join("."), ...meta },
   };
 }
-const raw = (overrides: Partial<RawAssessment>): RawAssessment => ({ ...assess({}), sourceId: "R1", ...overrides }) as RawAssessment;
+const raw = (overrides: Partial<RawAssessment>): RawAssessment => ({ ...assess(overrides), sourceId: "R1" }) as RawAssessment;
 
 describe("profile links come only from pages the prospect controls", () => {
   it("classifies profiles and ignores share buttons, posts and search", () => {

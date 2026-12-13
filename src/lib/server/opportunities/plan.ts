@@ -56,6 +56,8 @@ export function planMessages(brief: ProductBrief, strategy: ResearchStrategy, co
     .join("\n");
   const system = `You plan web searches for three separate research tracks.
 
+Search for the problem and the workflow the product's core job improves, never for the product category: buyers describe what they do, not what they would buy.
+
 TRACK customers — find NAMED buyers on pages they control: businesses whose own websites (or own job listings) show they run a workflow the product improves, or, for individual buyers, people whose own site, blog or newsletter shows they do the workflow themselves.
 - One query per segment hypothesis (angle segment_workflow, give its segmentId); with spare quota, a second query per segment with different words. When given an exa quota, use exa for the segments first and web for the rest.
 - Businesses: write the words that business would use on its own services, about or case-study page: the business type plus the workflow. Example for a link-tracking product: "digital marketing agency multi-client campaign reporting services". A job-listing query is also good when hiring for the workflow is likely: "hiring growth marketer manage campaign links agency".
@@ -142,10 +144,36 @@ export function competitorTemplates(competitors: Competitor[], policy: SourcePol
     ]);
 }
 
+/**
+ * The follow-up plan: written after the first pass, from its rejection reasons,
+ * so the extra searches target what the first ones missed instead of repeating them.
+ */
+export function refineMessages(brief: ProductBrief, strategy: ResearchStrategy, competitors: Competitor[], quotas: ReturnType<typeof trackQuotas>, diagnosis: string) {
+  const [planSystem, planUser] = planMessages(brief, strategy, competitors, quotas);
+  const system = `${planSystem.content}
+
+This is a SECOND pass. The first pass ran the queries listed below and found too few named prospects. Use its rejection reasons to change approach:
+- workflow_without_fit or incompatible: the pages found didn't show the workflow. Search for a more specific activity (the task itself, its artefacts, the role that does it), or a segment the first pass didn't try.
+- generic_article, competitor_marketing or channel_not_customer: the words matched publishers or vendors. Use the words a practitioner writes about their own work instead.
+- unverified_identity: pages without a named owner. For individuals, describe a personal site or a signed post.
+- opaque_redirect: web search returned unreadable links; prefer exa when you have an exa quota.
+- duplicate: the same companies came back. Change the segment or the description.
+- Never repeat or lightly reword a query already run.`;
+  const user = `${planUser.content}
+
+<first_pass>
+${fenceUntrusted(diagnosis)}
+</first_pass>`;
+  return [
+    { role: "system" as const, content: system },
+    { role: "user" as const, content: user },
+  ];
+}
+
 /** Validates the plan, merges templates, and applies the per-track quotas and the source policy. */
 export function validatePlan(
   plan: ResearchPlanOutput,
-  options: { brief: ProductBrief; strategy: ResearchStrategy; policy: SourcePolicy; competitors: Competitor[]; quotas: ReturnType<typeof trackQuotas> },
+  options: { brief: ProductBrief; strategy: ResearchStrategy; policy: SourcePolicy; competitors: Competitor[]; quotas: ReturnType<typeof trackQuotas>; templates?: boolean },
 ): PlannedQuery[] {
   const { brief, strategy, policy, competitors, quotas } = options;
   const banned = [brief.name, brief.domain, brief.domain.split(".")[0]].map((value) => normalizeForMatch(value)).filter((value) => value.length >= 3);
@@ -161,7 +189,7 @@ export function validatePlan(
   const out: PlannedQuery[] = [];
 
   const candidates: PlannedQuery[] = [
-    ...competitorTemplates(competitors, policy),
+    ...(options.templates === false ? [] : competitorTemplates(competitors, policy)),
     ...plan.queries.map((item) => ({
       track: item.track,
       angle: item.angle,

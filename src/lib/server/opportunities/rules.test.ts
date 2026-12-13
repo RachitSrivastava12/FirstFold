@@ -242,17 +242,20 @@ describe("Exa provider", () => {
     expect(sent.excludeDomains).toContain("acme.com");
   });
 
-  it("replaces web searches one for one, customers first, keeping a web fallback, and finds individuals through their own pages", () => {
+  it("replaces web searches one for one, customers first with a demand share, keeping a web fallback, and finds individuals through their own pages", () => {
     const limits = { webSearches: 8, hnSearches: 3, githubSearches: 2, exaSearches: 5 };
     const without = trackQuotas("business_saas", sourcePolicy("business_saas", true, false), limits);
     const withExa = trackQuotas("business_saas", sourcePolicy("business_saas", true, true), limits);
     expect(without.customers.exa).toBe(0);
-    expect(withExa.customers.exa + withExa.customers.firecrawl_web).toBe(without.customers.firecrawl_web);
-    expect(withExa.customers.firecrawl_web).toBeGreaterThanOrEqual(1);
-    expect(withExa.demand).toEqual(without.demand);
-    // Leftover Exa searches go to distribution partners, still one for one.
-    expect(withExa.distribution.exa + withExa.distribution.firecrawl_web).toBe(without.distribution.firecrawl_web);
-    expect(withExa.distribution.firecrawl_web).toBeGreaterThanOrEqual(1);
+    for (const track of ["customers", "demand", "distribution"] as const) {
+      // One for one: Exa never adds searches to a track, and each track keeps a web fallback.
+      expect(withExa[track].exa + withExa[track].firecrawl_web).toBe(without[track].firecrawl_web);
+      if (without[track].firecrawl_web >= 2) expect(withExa[track].firecrawl_web).toBeGreaterThanOrEqual(1);
+    }
+    // Customers get the largest share; demand gets some, because web search for discussions often returns unreadable redirects.
+    expect(withExa.customers.exa).toBeGreaterThan(withExa.demand.exa);
+    expect(withExa.demand.exa).toBeGreaterThanOrEqual(1);
+    expect(withExa.demand.hackernews).toBe(without.demand.hackernews);
     // Individuals: their own pages, discussions and channels.
     expect(sourcePolicy("consumer_app", false, true).exa.tracks).toEqual(["customers", "demand", "distribution"]);
   });
@@ -475,9 +478,10 @@ describe("budget", () => {
 
   it("states the maximum cost of a run under default limits", () => {
     const max = maximumRunCost();
-    // 12 searches × 2 credits + 32 page reads (competitor homepages, pricing pages and sources)
-    expect(max.credits).toBe(56);
-    expect(max.usd).toBeLessThan(1);
+    // 12 searches × 2 credits + 30 prospect page reads + 8 competitor reads (their own allowance)
+    expect(max.credits).toBe(62);
+    expect(max.usd).toBeLessThan(0.7);
+    expect(max.hardBudgetUsd).toBe(0.7);
   });
 });
 
@@ -535,7 +539,8 @@ describe("repository quality", () => {
     const quotas = trackQuotas("business_saas", policy, { webSearches: 10, exaSearches: 3, hnSearches: 3, githubSearches: 2 });
     const total = Object.values(quotas).reduce((sum, track) => sum + track.firecrawl_web + track.exa, 0);
     expect(total).toBeLessThanOrEqual(10);
-    expect(quotas.customers.exa).toBe(3);
+    expect(quotas.customers.exa).toBe(2);
+    expect(quotas.customers.exa + quotas.demand.exa + quotas.distribution.exa).toBe(3);
   });
 });
 

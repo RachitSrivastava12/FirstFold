@@ -55,10 +55,11 @@ export async function advanceLeasedRun<S extends Record<string, unknown>>(option
   if (!token) return store.getResearch(analysisId, kind);
   const run = await store.getResearch(analysisId, kind);
   if (!run) return null;
-  const state = options.parseState(run.state);
-
+  // Unreadable saved state fails the step like any other error, instead of throwing past the lease.
+  let state = (run.state ?? {}) as S;
   let outcome: StepOutcome<S>;
   try {
+    state = options.parseState(run.state);
     outcome = await options.runStep(run.step, state, run);
   } catch (error) {
     const appError = toAppError(error);

@@ -233,6 +233,16 @@ export const researchStrategySchema = z.object({
   categoryTerms: z.array(z.string().max(60)).max(6),
   /** Which sources each track uses, and why (deterministic policy). */
   sources: z.array(z.object({ provider: z.enum(SOURCE_PROVIDERS), tracks: z.array(z.enum(RESEARCH_TRACKS)), reason: z.string().max(300) })).max(SOURCE_PROVIDERS.length),
+  /** The main job the product does for its buyer, from its value proposition (not a secondary feature). Absent on older runs. */
+  coreJob: z.string().max(300).nullable().optional(),
+  /** Whether the core job is stated on the site (observed) or our reading of it (inferred). */
+  coreJobBasis: z.enum(["observed", "inferred"]).optional(),
+  /** Neighbouring categories a buyer might also compare. */
+  adjacentCategories: z.array(z.string().max(80)).max(4).optional(),
+  /** Who it is NOT for: kinds of customer the product doesn't suit. */
+  unsuitable: z.array(z.string().max(160)).max(4).optional(),
+  /** What a customer needs before they can adopt it (e.g. "a website", "an existing email list"). */
+  adoptionRequirements: z.array(z.string().max(160)).max(4).optional(),
 });
 export type ResearchStrategy = z.infer<typeof researchStrategySchema>;
 
@@ -410,6 +420,27 @@ export const prospectSchema = z.object({
 });
 export type Prospect = z.infer<typeof prospectSchema>;
 
+/** How well the product matches what the prospect demonstrably does. Independent of intent. */
+export const FIT_LEVELS = ["strong", "moderate", "weak"] as const;
+/** Whether the prospect has expressed anything themselves. Independent of fit. */
+export const INTENT_LEVELS = ["none", "problem_stated", "seeking_solution", "budget_stated"] as const;
+/** How reliable and specific the supporting source is. */
+export const CONFIDENCE_LEVELS = ["high", "medium", "low"] as const;
+export const prospectAssessmentSchema = z.object({
+  fit: z.object({ level: z.enum(FIT_LEVELS), explanation: z.string().max(400) }),
+  intent: z.object({ level: z.enum(INTENT_LEVELS), explanation: z.string().max(300) }),
+  confidence: z.object({ level: z.enum(CONFIDENCE_LEVELS), reasons: z.array(z.string().max(160)).min(1).max(4) }),
+});
+export type ProspectAssessment = z.infer<typeof prospectAssessmentSchema>;
+export const FIT_TEXT: Record<(typeof FIT_LEVELS)[number], string> = { strong: "Strong fit", moderate: "Moderate fit", weak: "Weak fit" };
+export const INTENT_TEXT: Record<(typeof INTENT_LEVELS)[number], string> = {
+  none: "No intent shown",
+  problem_stated: "Problem stated",
+  seeking_solution: "Seeking a solution",
+  budget_stated: "Mentions paying",
+};
+export const CONFIDENCE_TEXT: Record<(typeof CONFIDENCE_LEVELS)[number], string> = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" };
+
 export const opportunitySchema = z.object({
   /** Stable across re-runs: derived from the canonical source URL. */
   id: z.string().min(8).max(64),
@@ -480,6 +511,8 @@ export const opportunitySchema = z.object({
   discoveredVia: z.object({ provider: z.enum(SOURCE_PROVIDERS), track: z.enum(RESEARCH_TRACKS), angle: z.enum(SEARCH_ANGLES), query: z.string().max(300) }),
   /** Who this is, for customer and demand results. Absent on channels and on results from before named prospects. */
   prospect: prospectSchema.nullable().optional(),
+  /** Three independent judgements. Absent on results from before they existed. */
+  assessment: prospectAssessmentSchema.optional(),
 });
 export type Opportunity = z.infer<typeof opportunitySchema>;
 
@@ -505,6 +538,8 @@ export const usageSchema = z.object({
   exaReportedUsd: z.number().min(0).default(0),
   /** GitHub repository look-ups (part of githubRequests). */
   repoChecks: z.number().int().min(0).default(0),
+  /** Competitor homepage and pricing reads (part of firecrawlScrapes, from their own allowance). */
+  competitorReads: z.number().int().min(0).default(0),
   llmCalls: z.number().int().min(0),
   llmInputTokens: z.number().int().min(0),
   llmOutputTokens: z.number().int().min(0),

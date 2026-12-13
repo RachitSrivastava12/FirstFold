@@ -1,5 +1,5 @@
 import { toCsv } from "@/lib/csv";
-import { LABEL_TEXT, REJECTION_LABELS, TRACK_LABELS, type Opportunity, type RejectedCandidate } from "@/lib/intelligence/opportunities";
+import { CONFIDENCE_TEXT, FIT_TEXT, INTENT_TEXT, LABEL_TEXT, REJECTION_LABELS, TRACK_LABELS, type Opportunity, type RejectedCandidate } from "@/lib/intelligence/opportunities";
 
 /**
  * CSV exports of research results. Only public facts and our labels: no
@@ -10,7 +10,7 @@ import { LABEL_TEXT, REJECTION_LABELS, TRACK_LABELS, type Opportunity, type Reje
 
 export function opportunitiesCsv(items: Opportunity[]): string {
   return toCsv([
-    ["Track", "Label", "Who", "Kind", "Basis", "What they do", "Website", "Profiles", "People named on their site", "Relationship", "Summary", "Quote", "Source URL", "Author", "Published", "Fit", "Matched capabilities", "Demand signal", "Buying intent", "Published contact route", "Recommended action", "Uncertainty"],
+    ["Track", "Label", "Who", "Kind", "Basis", "What they do", "Website", "Profiles", "People named on their site", "Relationship", "Summary", "Quote", "Source URL", "Author", "Published", "Fit", "Fit rationale", "Evidence confidence", "Confidence reasons", "Matched capabilities", "Demand signal", "Buying intent", "Intent rationale", "Published contact route", "Recommended action", "All uncertainties"],
     ...items.map((item) => [
       TRACK_LABELS[item.track],
       LABEL_TEXT[item.label],
@@ -27,13 +27,17 @@ export function opportunitiesCsv(items: Opportunity[]): string {
       item.evidence[0].url,
       item.evidence[0].author ?? "",
       item.evidence[0].publishedAt?.slice(0, 10) ?? "unknown",
-      item.compatibility === "direct" ? "solves the stated problem" : "partial fit",
+      item.assessment ? FIT_TEXT[item.assessment.fit.level] : item.compatibility === "direct" ? "Direct fit" : "Partial fit",
+      item.assessment?.fit.explanation ?? item.fitExplanation,
+      item.assessment ? CONFIDENCE_TEXT[item.assessment.confidence.level] : "Not assessed in saved result",
+      item.assessment?.confidence.reasons.join("; ") ?? "",
       item.matchedCapabilities.join("; "),
       item.demand?.signal ?? "",
-      item.demand ? (item.demand.buyingIntent === "stated" ? "stated by the author" : "not stated") : "not applicable",
+      item.assessment ? INTENT_TEXT[item.assessment.intent.level] : item.demand ? (item.demand.buyingIntent === "stated" ? "Stated by the author" : "Not stated") : "Not stated",
+      item.assessment?.intent.explanation ?? "",
       item.account?.contactRoute?.value ?? "",
       item.action.summary,
-      item.uncertainties[0] ?? "",
+      [...item.uncertainties, ...item.limitations].join("; "),
     ]),
   ]);
 }

@@ -107,6 +107,7 @@ export const HOLDOUT_WORLD: EvalWorld = {
       { name: "Calendaro", homepage: "https://calendaro.example", kind: "adjacent" },
     ],
     manualSubstitutes: ["Paper appointment book and phone calls"],
+    coreJob: "", coreJobBasis: "inferred", adjacentCategories: [], unsuitable: [], adoptionRequirements: [],
   },
   plan: {
     queries: [
