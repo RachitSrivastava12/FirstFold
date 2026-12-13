@@ -15,7 +15,8 @@ describe("signed worker hops", () => {
     const [payload, signature] = token.split(".");
     const forged = Buffer.from(JSON.stringify({ ...claim, owner: "attacker" })).toString("base64url");
     expect(verifyWorkerClaim(`${forged}.${signature}`)).toBeNull();
-    expect(verifyWorkerClaim(`${payload}.x${signature.slice(1)}`)).toBeNull();
+    // Change the first character to something it isn't, so the test never flakes.
+    expect(verifyWorkerClaim(`${payload}.${signature[0] === "x" ? "y" : "x"}${signature.slice(1)}`)).toBeNull();
     expect(verifyWorkerClaim(signWorkerClaim({ ...claim, expires: Date.now() - 1 }))).toBeNull();
     expect(verifyWorkerClaim(signWorkerClaim({ ...claim, hop: 41 }))).toBeNull();
     expect(verifyWorkerClaim("")).toBeNull();

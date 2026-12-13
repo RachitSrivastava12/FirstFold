@@ -147,8 +147,9 @@ describe("creating an analysis", () => {
   });
 
   it("rate limits per session", async () => {
-    for (let i = 0; i < 5; i += 1) await start(`site${i}.com`);
-    expect(await codeOf(start("site6.com"))).toBe("rate_limited");
+    // Different pages of one product: one workspace, so only the rate limit applies.
+    for (let i = 0; i < 5; i += 1) await start(`site${i}.acme.io`);
+    expect(await codeOf(start("site6.acme.io"))).toBe("rate_limited");
   });
 
   it("enforces the global daily cost ceiling", async () => {

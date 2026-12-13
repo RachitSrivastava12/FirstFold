@@ -3,7 +3,8 @@ import { ERROR_CATALOG } from "@/lib/analysis/errors";
 import type { ApiErrorBody } from "@/lib/analysis/types";
 import { AppError, toAppError } from "@/lib/server/app-error";
 import { generateSessionToken, hashSessionToken, ownerHashFrom, SESSION_COOKIE, sessionCookieOptions } from "@/lib/server/session";
-import { accountOwnerHash } from "@/lib/server/account";
+import { cache } from "react";
+import { accountOwner, accountsEnabled, anonymousOwner } from "@/lib/server/auth";
 
 /** Shared plumbing for the analysis route handlers. */
 
@@ -53,22 +54,39 @@ export function clientIp(request: Request): string {
   return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
-/** The caller's owner hash, or null when they have no valid session cookie. */
-export async function currentOwnerHash(): Promise<string | null> {
-  const account = await accountOwnerHash();
-  if (account) return account;
-  const store = await cookies();
-  return ownerHashFrom(store.get(SESSION_COOKIE)?.value);
+/**
+ * The caller's owner key: the signed-in account's, otherwise the anonymous
+ * cookie's (only while it hasn't been claimed). Null when neither exists.
+ * Use for reads that are open to anonymous visitors (the website review).
+ */
+export const currentOwnerHash = cache(async (): Promise<string | null> => {
+  if (!accountsEnabled()) return ownerHashFrom((await cookies()).get(SESSION_COOKIE)?.value);
+  return (await accountOwner()) ?? (await anonymousOwner());
+});
+
+/**
+ * The signed-in account's owner key, for everything beyond the free website
+ * review: research, market intelligence, the tracker and checkout.
+ * Local development without Supabase has no accounts; the anonymous owner stands in.
+ */
+export async function requireAccountOwner(): Promise<string> {
+  const owner = accountsEnabled() ? await accountOwner() : ownerHashFrom((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!owner) throw new AppError("auth_required");
+  return owner;
 }
 
-/** Returns the caller's owner hash, issuing a new session cookie if needed. */
+/** True when the caller is signed in (always true locally without Supabase, where accounts don't exist). */
+export async function isSignedIn(): Promise<boolean> {
+  return accountsEnabled() ? (await accountOwner()) !== null : true;
+}
+
+/** The caller's owner key for starting a website review, issuing an anonymous cookie if needed. */
 export async function ensureOwnerHash(): Promise<string> {
-  const account = await accountOwnerHash();
-  if (account) return account;
+  const current = await currentOwnerHash();
+  if (current) return current;
   const store = await cookies();
-  const existing = ownerHashFrom(store.get(SESSION_COOKIE)?.value);
-  if (existing) return existing;
   const token = generateSessionToken();
+  // Replaces a missing cookie, or one that was claimed by an account and grants nothing now.
   store.set(SESSION_COOKIE, token, sessionCookieOptions());
   return hashSessionToken(token);
 }

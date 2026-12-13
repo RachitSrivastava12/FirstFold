@@ -8,6 +8,7 @@ import { Drawer } from "@/components/workspace/drawer";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { LABEL_TEXT, type Opportunity } from "@/lib/intelligence/opportunities";
 import { CATEGORY_LABELS, categoryOf } from "@/lib/workspace/opportunity-categories";
+import { BasisBadge, ProspectDetails } from "@/components/workspace/opportunities/prospect-identity";
 
 /**
  * One opportunity, in the order a founder decides: who, what the source
@@ -67,13 +68,16 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved
   return (
         <div className="space-y-6 text-sm leading-relaxed">
           <section>
+            <div className="mb-2 text-xs"><BasisBadge item={item} /></div>
             <p className="text-base">{item.summary}</p>
-            {item.subject.url && (
+            {!item.prospect && item.subject.url && (
               <a href={item.subject.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold underline decoration-sun decoration-2 underline-offset-4">
                 {hostOf(item.subject.url)} <ArrowUpRight aria-hidden="true" className="size-3" />
               </a>
             )}
           </section>
+
+          <ProspectDetails item={item} />
 
           <section>
             <h3 className="font-mono text-xs tracking-wider text-scribble uppercase">What the source says</h3>
@@ -91,7 +95,7 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, onSaved
           <section className="grid gap-3 sm:grid-cols-2">
             <Fact title="Product fit">{item.compatibility === "direct" ? "Direct" : "Partial"}{item.matchedCapabilities.length ? `: ${item.matchedCapabilities.join("; ")}` : ""}</Fact>
             <Fact title="Buying intent">
-              {item.track === "demand" ? (item.demand?.buyingIntent === "stated" ? "Stated in the source" : "Not stated. A problem is not a purchase decision.") : item.track === "customers" ? "Not shown. This is a relevant workflow, not interest in buying." : "Not applicable: a channel, not a buyer."}
+              {item.track === "demand" ? (item.demand?.buyingIntent === "stated" ? "Stated in the source" : "Not stated. A problem is not a purchase decision.") : item.track === "customers" ? "Not shown. They fit your buyer; they haven’t asked for this." : "Not applicable: a channel, not a buyer."}
             </Fact>
           </section>
 

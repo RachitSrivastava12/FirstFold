@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AppError, toAppError } from "@/lib/server/app-error";
-import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } from "@/lib/server/http";
+import { assertSameOrigin, errorResponse, json, readJson, requireAccountOwner } from "@/lib/server/http";
 import { entitlement } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
 import { createFounderCheckout } from "@/lib/server/payments";
@@ -8,16 +8,17 @@ import { createFounderCheckout } from "@/lib/server/payments";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const owner = await currentOwnerHash();
+    // Purchases belong to an account, so the pass follows the founder across devices.
+    const owner = await requireAccountOwner();
     const parsed = z.object({ analysisId: z.uuid() }).safeParse(await readJson(request));
-    if (!owner || !parsed.success) throw new AppError("not_found");
+    if (!parsed.success) throw new AppError("not_found");
     const { analysisId } = parsed.data;
     const store = getStore();
     if (!await store.getForOwner(analysisId, owner)) throw new AppError("not_found");
     const limit = await store.consumeRateLimit(`checkout:owner:${owner.slice(0, 32)}`, 3600, 5);
     if (!limit.allowed) throw new AppError("rate_limited", "Too many checkout attempts", { retryAfterSeconds: limit.retryAfterSeconds });
     const current = await entitlement(owner);
-    if (current.founderPass && current.credits > 0) throw new AppError("forbidden", "Founder Pass is already active");
+    if (current.founderPass && current.refreshesRemaining > 0) throw new AppError("forbidden", "Founder Pass is already active");
     const site = process.env.NEXT_PUBLIC_SITE_URL?.trim();
     if (process.env.NODE_ENV === "production" && !site) throw new AppError("config_missing", "Set NEXT_PUBLIC_SITE_URL for checkout redirects");
     let origin: string;

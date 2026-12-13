@@ -4,7 +4,7 @@ import { ArrowUpRight, Compass, Globe2, Loader2, Users } from "lucide-react";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { PaymentStatus } from "@/components/workspace/payment-status";
-import { AccountAccess } from "@/components/workspace/account-access";
+import { SignInPrompt } from "@/components/auth/sign-in-prompt";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { requireWorkspace } from "@/lib/server/workspace";
 import { loadResearchContext } from "@/lib/server/workspace-research";
@@ -12,6 +12,7 @@ import { PHASE_LABELS } from "@/lib/server/opportunities/pipeline";
 import { strategyBuyerModel } from "@/lib/intelligence/opportunities";
 import { CATEGORY_LABELS, countBy } from "@/lib/workspace/opportunity-categories";
 import { formatDate } from "@/lib/workspace/format";
+import { researchAllowance } from "@/lib/workspace/allowance";
 
 export default function Page({ params, searchParams }: PageProps<"/analyse/[id]/overview">) {
   return <Suspense fallback={<WorkspacePageSkeleton />}><Content params={params} searchParams={searchParams} /></Suspense>;
@@ -22,8 +23,8 @@ type Move = { eyebrow: string; title: string; body: string; href: string; cta: s
 async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overview">) {
   const snapshot = await requireWorkspace(params);
   if (!snapshot) return null;
-  const { payload, tracked, hints } = await loadResearchContext(snapshot);
-  const { research, entitlement: access, restricted } = payload;
+  const { payload, tracked, hints, signedIn } = await loadResearchContext(snapshot);
+  const { research, entitlement: access, restricted, workspace } = payload;
   const result = research?.result ?? null;
   const running = research?.status === "queued" || research?.status === "running";
   const competitors = result?.competitors ?? research?.live?.competitors ?? [];
@@ -37,7 +38,8 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
   const customers = tracked.filter((item) => item.status === "customer").length;
   const name = hints.productName;
   const base = `/analyse/${snapshot.id}`;
-  const canResearch = access.founderPass ? access.credits > 0 : !access.freeResearchUsed;
+  const allowance = researchAllowance(access, workspace);
+  const canResearch = allowance.canStart;
   const query = await searchParams;
   const checkout = typeof query.checkout === "string" ? query.checkout : undefined;
   // Dodo appends payment_id and status to the return URL. Both are lookup hints only.
@@ -45,7 +47,9 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
 
   // One next move, chosen by what is verified: research findings beat website tweaks.
   let move: Move;
-  if (first) {
+  if (!signedIn) {
+    move = { eyebrow: "Your next customer move", title: `Find who actually buys ${name}, and where they talk about it`, body: "Sign in to run customer research for this website. Your website review stays here, and anything you’ve done so far moves into your account.", href: `/signin?next=${encodeURIComponent(`${base}/opportunities`)}`, cta: "Sign in to start research", kind: "research" };
+  } else if (first) {
     move = { eyebrow: "Your next customer move", title: first.action.summary, body: `${first.subject.name}: ${first.summary} ${first.track === "demand" ? (first.demand?.buyingIntent === "stated" ? "Buying intent is stated in the source." : "Buying intent isn’t stated.") : first.track === "customers" ? "This is a relevant workflow, not a buying signal." : ""}`, href: `${base}/opportunities`, cta: "Inspect the evidence", kind: "research" };
   } else if (running) {
     move = { eyebrow: "Research in progress", title: `${PHASE_LABELS[research!.phase]}…`, body: "Research runs on our servers and saves after every step. Findings land in Opportunities and Market Intelligence as they’re verified.", href: `${base}/opportunities`, cta: "Watch progress", kind: "research" };
@@ -62,20 +66,20 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
   const counts = result ? countBy(result.opportunities) : null;
   const visibleTotal = result ? result.opportunities.length + restricted.opportunities : null;
   const researchLabel = !research ? "Not started" : running ? "Running" : research.status === "failed" ? "Stopped" : "Complete";
-  const creditLabel = access.founderPass ? `${access.credits} ${access.credits === 1 ? "credit" : "credits"} left` : access.freeResearchUsed ? "Free run used" : "1 free run";
+  const creditLabel = signedIn ? allowance.label : "Sign in to research";
 
   return (
     <>
       <WorkspaceHeader slug="overview" websiteUrl={snapshot.normalizedUrl} domain={snapshot.domain} />
       <div className="workspace-container space-y-7 py-7 sm:py-9">
-        {checkout === "return" && (returnedPayment || !access.founderPass) && <PaymentStatus analysisId={snapshot.id} paymentId={returnedPayment} />}
+        {signedIn && checkout === "return" && (returnedPayment || !access.founderPass) && <PaymentStatus analysisId={snapshot.id} paymentId={returnedPayment} />}
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-sand-deep pb-5">
           <div>
             <p className="font-mono text-xs tracking-[0.12em] text-scribble uppercase">Founder workspace</p>
             <h2 className="mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl">{name}</h2>
             <p className="mt-1 text-sm text-muted">{snapshot.domain} · analysed {formatDate(snapshot.createdAt) ?? "date unavailable"}</p>
           </div>
-          <span className="rounded-full bg-sun-soft px-3 py-1.5 text-xs font-bold">{access.founderPass ? `Founder Pass · ${creditLabel}` : `Explorer · ${creditLabel}`}</span>
+          <span className="rounded-full bg-sun-soft px-3 py-1.5 text-xs font-bold">{!signedIn ? "Not signed in" : access.founderPass ? `Founder Pass · ${creditLabel}` : `Explorer · ${creditLabel}`}</span>
         </header>
 
         <section className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(16rem,1fr)]">
@@ -145,7 +149,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
             <UpgradeButton analysisId={snapshot.id} label="Founder Pass · $19 once" />
           </div>
         )}
-        {access.founderPass && <AccountAccess />}
+        {!signedIn && <SignInPrompt next={`${base}/overview`} title="Keep this workspace" body="Sign in with Google or an email code to run research, save prospects and come back to this website later. Your website review stays public." />}
       </div>
     </>
   );

@@ -41,6 +41,7 @@ export function emptyUsage(): ResearchUsage {
     hnRequests: 0,
     githubRequests: 0,
     exaRequests: 0,
+    exaReportedUsd: 0,
     repoChecks: 0,
     llmCalls: 0,
     llmInputTokens: 0,

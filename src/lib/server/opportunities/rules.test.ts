@@ -98,7 +98,8 @@ describe("adaptive strategy and source policy", () => {
     expect(business.hackernews.tracks).toEqual([]);
     expect(business.github.tracks).toEqual([]);
     expect(local.hackernews.tracks).toEqual([]);
-    expect(consumer.firecrawl_web.tracks).not.toContain("customers");
+    // Individual buyers are found through their own public pages.
+    expect(consumer.firecrawl_web.tracks).toContain("customers");
     for (const item of [dev, business, local, consumer]) for (const entry of Object.values(item)) expect(entry.reason.length).toBeGreaterThan(10);
   });
 
@@ -110,13 +111,13 @@ describe("adaptive strategy and source policy", () => {
   it("lets the founder's stated customer type override the model", () => {
     const founderBrief = { ...brief, customerType: "developers" as const };
     expect(buildStrategy({ ...LINKWELL.strategy, archetype: "business_saas" }, founderBrief).strategy.archetype).toBe("developer_infrastructure");
-    expect(buildStrategy({ ...LINKWELL.strategy, archetype: "consumer_app" }, brief).strategy.segments).toEqual([]);
+    expect(buildStrategy({ ...LINKWELL.strategy, archetype: "consumer_app" }, brief).strategy.segments.length).toBeGreaterThan(0);
   });
 
-  it("never researches individual consumers as accounts", () => {
+  it("gives individual buyers' own pages a share of the search budget", () => {
     const consumer = buildStrategy({ ...LINKWELL.strategy, archetype: "consumer_app" }, brief);
     const quotas = trackQuotas("consumer_app", consumer.policy, getOpportunityLimits());
-    expect(Object.values(quotas.customers).every((value) => value === 0)).toBe(true);
+    expect(quotas.customers.firecrawl_web + quotas.customers.exa).toBeGreaterThan(0);
   });
 
   it("allocates no searches when the budget is zero", () => {
@@ -223,13 +224,25 @@ describe("Exa provider", () => {
         { url: "https://www.Agency.example/services/?utm_source=exa", title: "Agency", text: "Exa page text", summary: "Exa summary", publishedDate: "2026-01-01", author: "Someone" },
         { url: "javascript:alert(1)", title: "bad" },
         { title: "no url" },
+        { url: "https://exa.ai/library/organization/abc123", title: "Exa's own page" },
       ],
     });
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ provider: "exa", url: "https://agency.example/services", title: "Agency", snippet: "", body: null, author: null, publishedAt: null, meta: { pageDomain: "agency.example" } });
   });
 
-  it("replaces web searches one for one, customers first, keeping a web fallback, and never profiles consumers", () => {
+  it("never excludes exa.ai in the request (it empties company searches)", async () => {
+    let sent: Record<string, unknown> = {};
+    const fetchStub = (async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await searchExa({ query: "q", track: "customers", angle: "segment_workflow", segment: null, limit: 8, sinceEpochSeconds: 0, timeoutMs: 1000, excludeDomains: ["acme.com"], category: "company" }, { fetch: fetchStub, apiKey: "k" });
+    expect(sent.excludeDomains).not.toContain("exa.ai");
+    expect(sent.excludeDomains).toContain("acme.com");
+  });
+
+  it("replaces web searches one for one, customers first, keeping a web fallback, and finds individuals through their own pages", () => {
     const limits = { webSearches: 8, hnSearches: 3, githubSearches: 2, exaSearches: 5 };
     const without = trackQuotas("business_saas", sourcePolicy("business_saas", true, false), limits);
     const withExa = trackQuotas("business_saas", sourcePolicy("business_saas", true, true), limits);
@@ -240,8 +253,8 @@ describe("Exa provider", () => {
     // Leftover Exa searches go to distribution partners, still one for one.
     expect(withExa.distribution.exa + withExa.distribution.firecrawl_web).toBe(without.distribution.firecrawl_web);
     expect(withExa.distribution.firecrawl_web).toBeGreaterThanOrEqual(1);
-    // Individuals: discussions and channels only, never accounts.
-    expect(sourcePolicy("consumer_app", false, true).exa.tracks).toEqual(["demand", "distribution"]);
+    // Individuals: their own pages, discussions and channels.
+    expect(sourcePolicy("consumer_app", false, true).exa.tracks).toEqual(["customers", "demand", "distribution"]);
   });
 });
 
@@ -462,8 +475,8 @@ describe("budget", () => {
 
   it("states the maximum cost of a run under default limits", () => {
     const max = maximumRunCost();
-    // 8 searches × 2 credits + 22 page reads (competitor homepages, pricing pages and sources)
-    expect(max.credits).toBe(38);
+    // 12 searches × 2 credits + 32 page reads (competitor homepages, pricing pages and sources)
+    expect(max.credits).toBe(56);
     expect(max.usd).toBeLessThan(1);
   });
 });

@@ -150,12 +150,14 @@ export function getExaApiKey(): string | undefined {
 }
 
 /**
- * Hard ceilings for one opportunity research run. Defaults keep a run near
- * 30 Firecrawl credits and 8 model calls; Hacker News and GitHub are free.
+ * Hard ceilings for one opportunity research run. Defaults allow 12 paid
+ * searches, 32 page reads and 18 model calls (about $0.50 at most, under the
+ * $1 hard budget), enough to qualify 10 to 20 named prospects when the
+ * evidence exists. Hacker News and GitHub are free.
  */
 export function getOpportunityLimits() {
   return {
-    webSearches: readInt("OPP_MAX_WEB_SEARCHES", 8, 0, 20),
+    webSearches: readInt("OPP_MAX_WEB_SEARCHES", 12, 0, 20),
     webResultsPerQuery: readInt("OPP_WEB_RESULTS_PER_QUERY", 8, 3, 10),
     hnSearches: readInt("OPP_MAX_HN_SEARCHES", 8, 0, 20),
     githubSearches: readInt("OPP_MAX_GITHUB_SEARCHES", 5, 0, 10),
@@ -171,15 +173,15 @@ export function getOpportunityLimits() {
     exaCacheSeconds: readInt("OPP_EXA_CACHE_SECONDS", 86_400, 0, 7 * 86_400),
     structuredResultsPerQuery: readInt("OPP_STRUCTURED_RESULTS_PER_QUERY", 8, 3, 20),
     /** Pages read with Firecrawl: competitor homepages plus web sources. */
-    scrapes: readInt("OPP_MAX_SCRAPES", 22, 0, 40),
+    scrapes: readInt("OPP_MAX_SCRAPES", 32, 0, 40),
     competitorChecks: readInt("OPP_MAX_COMPETITOR_CHECKS", 5, 0, 8),
     /** Competitor pricing pages read for the market comparison (part of scrapes). */
     pricingReads: readInt("OPP_MAX_PRICING_READS", 4, 0, 8),
     /** Candidates shown to the low-cost triage call(s), as one line each. */
     triageCandidates: readInt("OPP_MAX_TRIAGE_CANDIDATES", 80, 0, 160),
     /** Sources sent to the model for full assessment. */
-    sourcesAssessed: readInt("OPP_MAX_SOURCES_ASSESSED", 40, 1, 80),
-    llmCalls: readInt("OPP_MAX_LLM_CALLS", 14, 3, 20),
+    sourcesAssessed: readInt("OPP_MAX_SOURCES_ASSESSED", 56, 1, 80),
+    llmCalls: readInt("OPP_MAX_LLM_CALLS", 18, 3, 20),
     /** Ignore discussions older than this for demand and switching signals. */
     recencyDays: readInt("OPP_RECENCY_DAYS", 540, 30, 3650),
     /** Most opportunities kept per track. */

@@ -14,6 +14,7 @@ import type { OpportunityLimits } from "@/lib/server/opportunities/budget";
 import { EVAL_NOW, EVAL_WORLDS, fixtureSourceText, type EvalWorld } from "@/lib/server/opportunities/eval/fixtures";
 import { runOpportunityResearchToCompletion, toOpportunityView, type OpportunityDeps } from "@/lib/server/opportunities/pipeline";
 import { MemoryAnalysisStore } from "@/lib/server/store/memory";
+import { resetMemoryProductStore } from "@/lib/server/product-store";
 import { fixtureCustomers, fixtureWebsite } from "@/test/fixtures";
 
 export const EVAL_OWNER = "e".repeat(64);
@@ -42,6 +43,8 @@ export type World = {
 const usage = { provider: "gemini" as const, model: "scripted", promptTokens: 1_000, completionTokens: 400, totalTokens: 1_400, costUsd: null, attempts: 1 };
 
 export function scriptedWorld(fixture: EvalWorld = EVAL_WORLDS[0], options: WorldOptions = {}): World {
+  // A world is a fresh deployment: plans and workspaces start empty too.
+  resetMemoryProductStore();
   const store = new MemoryAnalysisStore(() => new Date(EVAL_NOW));
   const calls: World["calls"] = { llm: {}, hn: 0, github: 0, web: 0, scrape: [], exa: [] };
   let failuresLeft = options.modelFailures ?? 0;

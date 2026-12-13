@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AppError } from "@/lib/server/app-error";
-import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } from "@/lib/server/http";
+import { assertSameOrigin, errorResponse, json, readJson, requireAccountOwner } from "@/lib/server/http";
 import { confirmFounderPayment } from "@/lib/server/payments";
 import { entitlement } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
@@ -14,9 +14,9 @@ import { getStore } from "@/lib/server/store";
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const owner = await currentOwnerHash();
+    const owner = await requireAccountOwner();
     const parsed = z.object({ analysisId: z.uuid(), paymentId: z.string().regex(/^[A-Za-z0-9_-]{4,128}$/) }).safeParse(await readJson(request));
-    if (!owner || !parsed.success) throw new AppError("not_found");
+    if (!parsed.success) throw new AppError("not_found");
     const store = getStore();
     if (!await store.getForOwner(parsed.data.analysisId, owner)) throw new AppError("not_found");
     const limit = await store.consumeRateLimit(`payment-confirm:${owner.slice(0, 32)}`, 600, 40);

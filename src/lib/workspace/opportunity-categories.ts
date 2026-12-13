@@ -10,15 +10,15 @@ export const CATEGORIES = ["customers", "demand", "communities", "partners"] as 
 export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_LABELS: Record<Category, string> = {
-  customers: "Potential customers",
+  customers: "Named prospects",
   demand: "Active demand",
   communities: "Communities",
   partners: "Distribution partners",
 };
 
 export const CATEGORY_HINTS: Record<Category, string> = {
-  customers: "Organisations whose own pages show a workflow your product improves. A workflow is not buying intent.",
-  demand: "People describing the problem in public, in their own words.",
+  customers: "People and organisations whose own pages show they do the workflow your product improves. A fit, not buying intent.",
+  demand: "Named people asking for a solution or describing the problem in public, in their own words.",
   communities: "Places your buyers gather. Take part on their terms; they are not customers.",
   partners: "Directories, publications, marketplaces and integrations with a verified way in.",
 };
@@ -30,12 +30,11 @@ export function categoryOf(item: Pick<Opportunity, "track" | "channel">): Catego
 }
 
 /** Categories worth a tab: those this research searched, plus any with results. */
-export function visibleCategories(result: Pick<OpportunityResearch, "opportunities" | "metrics">, archetype: ProductArchetype | null): Category[] {
+export function visibleCategories(result: Pick<OpportunityResearch, "opportunities" | "metrics">): Category[] {
   const searched = new Set(Object.keys(result.metrics.byTrack));
-  const individuals = archetype === "consumer_app" || archetype === "prosumer_tool";
   return CATEGORIES.filter((category) => {
     if (result.opportunities.some((item) => categoryOf(item) === category)) return true;
-    if (category === "customers") return searched.has("customers") && !individuals;
+    if (category === "customers") return searched.has("customers");
     if (category === "demand") return searched.has("demand");
     return searched.has("distribution");
   });
@@ -44,7 +43,7 @@ export function visibleCategories(result: Pick<OpportunityResearch, "opportuniti
 /** Why a category is empty, in words that don't blame the founder. */
 export function emptyReason(category: Category, archetype: ProductArchetype | null): string {
   if (category === "customers" && (archetype === "consumer_app" || archetype === "prosumer_tool")) {
-    return "Your buyers are individuals, so FirstFold doesn't profile people as accounts. Look at demand and communities instead.";
+    return "No individual’s own site or post showed the workflow clearly enough, with their name on it, to recommend reaching out. That is a finding, not an error.";
   }
   if (category === "demand") return "No public discussion met the evidence bar: recent, unresolved, and a problem your product actually addresses. That is a finding, not an error.";
   if (category === "customers") return "No organisation's own pages showed the workflow clearly enough to recommend contacting them.";

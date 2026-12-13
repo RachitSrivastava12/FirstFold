@@ -250,7 +250,7 @@ export const EXA_SEARCH_URL = "https://api.exa.ai/search";
  * Exa's own text reaches the founder.
  */
 export async function searchExa(
-  search: ProviderSearch & { excludeDomains: string[]; category?: "company" },
+  search: ProviderSearch & { excludeDomains: string[]; category?: "company"; includeDomains?: string[] },
   deps: ProviderDeps & { apiKey?: string } = {},
 ): Promise<FoundSource[]> {
   const apiKey = deps.apiKey ?? getExaApiKey();
@@ -261,7 +261,10 @@ export async function searchExa(
     ...(search.category ? { category: search.category } : {}),
     // Up to 10 results cost the base price.
     numResults: Math.max(1, Math.min(10, search.limit)),
-    excludeDomains: [...new Set([...search.excludeDomains, ...WEB_SEARCH_EXCLUDES])].slice(0, 100),
+    // Exa takes either a domain allow-list or a block-list, not both.
+    ...(search.includeDomains?.length
+      ? { includeDomains: search.includeDomains.slice(0, 20) }
+      : { excludeDomains: [...new Set([...search.excludeDomains, ...WEB_SEARCH_EXCLUDES])].slice(0, 100) }),
   };
   let response: Response;
   try {
@@ -293,6 +296,13 @@ export async function searchExa(
   return finish(normaliseExa(json), search);
 }
 
+/**
+ * Where individuals publish under their own name. For products bought by
+ * individuals, Exa's customer searches are limited to these hosts so they
+ * find people's own posts instead of vendor pages.
+ */
+export const PUBLISHING_DOMAINS = ["substack.com", "medium.com", "mirror.xyz", "paragraph.xyz", "hashnode.dev", "dev.to", "beehiiv.com", "ghost.io", "wordpress.com", "blogspot.com"];
+
 /** Exa results to sources: URL and title only. Dates and authors are left to the page itself. */
 export function normaliseExa(json: unknown): Partial[] {
   const results = json && typeof json === "object" && Array.isArray((json as { results?: unknown }).results) ? ((json as { results: unknown[] }).results) : [];
@@ -307,6 +317,9 @@ export function normaliseExa(json: unknown): Partial[] {
     } catch {
       return [];
     }
+    // Exa's own directory pages are Exa content, not the company's: never read or quoted.
+    // (Excluding exa.ai in the request instead makes company searches return nothing.)
+    if (pageDomain === "exa.ai") return [];
     return [
       {
         key: sourceKey(url),
@@ -359,3 +372,19 @@ export function judgeRepo(json: unknown, now: number): RepoQuality {
   return { ok: true, stars };
 }
 
+
+/* ----------------------------------------------------------------------------
+ * Hacker News user profiles (official Firebase API, free, keyless)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The "about" text a Hacker News user wrote on their own profile
+ * (github.com/HackerNews/API). Only links the person published there are
+ * used; nothing else about them is looked up.
+ */
+export async function fetchHnAbout(username: string, deps: ProviderDeps & { timeoutMs?: number } = {}): Promise<string> {
+  if (!/^[\w-]{2,15}$/.test(username)) return "";
+  const json = await getJson(`https://hacker-news.firebaseio.com/v0/user/${encodeURIComponent(username)}.json`, { headers: { Accept: "application/json" } }, deps.timeoutMs ?? 6_000, "Hacker News user", deps.fetch ?? fetch);
+  const about = json && typeof json === "object" ? (json as Record<string, unknown>).about : null;
+  return typeof about === "string" ? about.slice(0, 4_000) : "";
+}

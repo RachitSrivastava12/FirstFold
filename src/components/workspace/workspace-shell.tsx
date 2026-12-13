@@ -42,6 +42,7 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
           <div className="min-w-0">
             <p className="truncate font-display text-[1.05rem] leading-tight font-bold tracking-tight">{name}</p>
             <p className="truncate font-mono text-xs text-muted">{snapshot.domain}</p>
+            <Link href="/workspaces" className="text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Switch workspace</Link>
           </div>
         </div>
 
@@ -83,6 +84,7 @@ export function WorkspaceShell({ snapshot, children }: { snapshot: AnalysisSnaps
                 {name !== snapshot.domain ? <span className="text-muted"> · {snapshot.domain}</span> : null}
               </p>
             </div>
+            <Link href="/workspaces" className="shrink-0 text-xs font-semibold text-muted underline-offset-4 hover:text-ink hover:underline">Workspaces</Link>
             <Link
               href="/#start"
               aria-label="Analyse another website"

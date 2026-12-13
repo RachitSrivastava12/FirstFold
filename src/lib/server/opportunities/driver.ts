@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { advanceOpportunityResearch, KIND, type OpportunityDeps } from "@/lib/server/opportunities/pipeline";
-import { refundFailedResearch } from "@/lib/server/product-store";
+import { refundResearch } from "@/lib/server/product-store";
 import type { AnalysisStore, ResearchRun } from "@/lib/server/store/types";
 
 /**
@@ -58,7 +58,7 @@ export async function driveResearch(
     if (!after) return "missing";
     if (after.status === "completed") return "completed";
     if (after.status === "failed") {
-      await refundFailedResearch(analysisId, ownerHash).catch(() => {});
+      await refundResearch(analysisId, ownerHash).catch(() => {});
       return "failed";
     }
     // Nothing moved: another worker took the lease between our read and claim.

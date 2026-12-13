@@ -13,6 +13,7 @@ import { coverageSchema, type Coverage } from "@/lib/intelligence/coverage";
 import { heroSchema } from "@/lib/intelligence/hero";
 import { founderContextSchema, type FounderContext } from "@/lib/intelligence/opportunities";
 import { RESEARCH_STEPS, type ResearchStatus, type ResearchStep } from "@/lib/intelligence/prospects";
+import { workspaceDomain } from "@/lib/workspace/domain";
 import { AppError } from "@/lib/server/app-error";
 import type { SupabaseConfig } from "@/lib/server/env";
 import type { ExtractedSource, PageType } from "@/lib/server/extraction/website";
@@ -82,8 +83,11 @@ function toStageError(value: unknown): StageError | null {
 }
 
 function fail(operation: string, error: { message: string } | null): never {
-  if (operation === "create_analysis" && error?.message.includes("explorer_workspace_limit")) {
-    throw new AppError("workspace_limit");
+  if (operation === "create_analysis" && error) {
+    if (/workspace_limit/.test(error.message)) throw new AppError("workspace_limit");
+    if (error.message.includes("workspace_locked")) throw new AppError("workspace_locked");
+    if (error.message.includes("owner_claimed")) throw new AppError("auth_required", "anonymous owner already claimed");
+    if (error.message.includes("invalid_workspace")) throw new AppError("invalid_url", "That address doesn't have a usable domain.");
   }
   throw new AppError("storage_failed", `${operation}: ${error?.message ?? "unknown error"}`);
 }
@@ -125,11 +129,13 @@ export class SupabaseAnalysisStore implements AnalysisStore {
   }
 
   async createOrReuse(input: CreateAnalysisInput) {
-    const { data, error } = await this.db.rpc("create_analysis", {
+    const { data, error } = await this.db.rpc("create_workspace_analysis", {
       p_owner_hash: input.ownerHash,
       p_submitted_url: input.submittedUrl,
       p_normalized_url: input.normalizedUrl,
       p_domain: input.domain,
+      p_workspace_domain: workspaceDomain(input.domain).workspace,
+      p_host: workspaceDomain(input.domain).host,
       p_dedupe_seconds: input.dedupeWindowSeconds,
       p_stages: IMPLEMENTED_STAGE_IDS,
     });
@@ -427,6 +433,12 @@ export class SupabaseAnalysisStore implements AnalysisStore {
     return data === true;
   }
 
+  async restartResearch(analysisId: string, kind: ResearchKind) {
+    const { data, error } = await this.db.rpc("restart_research_run", { p_analysis_id: analysisId, p_kind: kind });
+    if (error) fail("restart_research_run", error);
+    return data === true;
+  }
+
   async claimResearch(analysisId: string, kind: ResearchKind, leaseSeconds: number, maxAttempts: number) {
     const { data, error } = await this.db.rpc("claim_research_step", {
       p_analysis_id: analysisId,
@@ -476,6 +488,13 @@ export class SupabaseAnalysisStore implements AnalysisStore {
       .from("research_cache")
       .upsert({ key, value, expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString() }, { onConflict: "key" });
     if (error && !isMissingSchema(error, "research_cache")) console.error("[store] research cache write failed", error.code);
+    // Expired entries (cached public pages and search results) are deleted, not
+    // just ignored, so the retention stated in the privacy policy holds.
+    // Opportunistic: about one write in twenty sweeps, which keeps it cheap.
+    if (Math.random() < 0.05) {
+      const sweep = await this.db.from("research_cache").delete().lt("expires_at", new Date().toISOString());
+      if (sweep.error && !isMissingSchema(sweep.error, "research_cache")) console.error("[store] research cache sweep failed", sweep.error.code);
+    }
   }
 
   async consumeRateLimit(key: string, windowSeconds: number, limit: number): Promise<RateLimitResult> {

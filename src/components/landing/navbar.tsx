@@ -11,7 +11,7 @@ const links = [
   { href: "#how-it-works", label: "How it works" },
   { href: "#pricing", label: "Pricing" },
   { href: "/example", label: "Example workspace" },
-  { href: "/account", label: "My workspaces" },
+  { href: "/workspaces", label: "My workspaces" },
 ] as const;
 
 export function Navbar() {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AppError } from "@/lib/server/app-error";
-import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } from "@/lib/server/http";
-import { opportunityResearchSchema } from "@/lib/intelligence/opportunities";
+import { assertSameOrigin, errorResponse, json, readJson, requireAccountOwner } from "@/lib/server/http";
+import { opportunityResearchSchema, type Opportunity } from "@/lib/intelligence/opportunities";
 import { entitlement, listTracked, saveTracked } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
 import { visibleOpportunityResult } from "@/lib/server/opportunity-access";
@@ -10,11 +10,22 @@ const entrySchema = z.object({ opportunityId: z.string().min(8).max(64), status:
 
 async function context(route: RouteContext<"/api/analyses/[id]/tracker">) {
   const { id } = await route.params;
-  const owner = await currentOwnerHash();
-  if (!z.uuid().safeParse(id).success || !owner) throw new AppError("not_found");
+  if (!z.uuid().safeParse(id).success) throw new AppError("not_found");
+  // The tracker belongs to accounts.
+  const owner = await requireAccountOwner();
   const store = getStore();
   if (!await store.getForOwner(id, owner)) throw new AppError("not_found");
   return { id, owner, store };
+}
+
+/** The server's copy of what was saved, so a refresh never empties the tracker. Size-capped. */
+function trackerSnapshot(opportunity: Opportunity): Record<string, unknown> {
+  let copy: Opportunity = opportunity;
+  for (const keep of [4, 2, 1]) {
+    copy = { ...opportunity, evidence: opportunity.evidence.slice(0, keep) };
+    if (JSON.stringify(copy).length < 18_000) break;
+  }
+  return copy as unknown as Record<string, unknown>;
 }
 
 export async function GET(_request: Request, route: RouteContext<"/api/analyses/[id]/tracker">) {
@@ -32,7 +43,10 @@ export async function PUT(request: Request, route: RouteContext<"/api/analyses/[
     const result = opportunityResearchSchema.safeParse(run?.result);
     const paid = (await entitlement(owner)).founderPass;
     const opportunity = result.success ? visibleOpportunityResult(result.data, paid).opportunities.find((item) => item.id === parsed.data.opportunityId) : null;
-    if (!opportunity) throw new AppError("not_found", "Opportunity not available in this workspace");
+    if (opportunity) return json({ entry: await saveTracked(id, owner, parsed.data, trackerSnapshot(opportunity)) });
+    // A prospect saved before a refresh can still be updated from its stored copy.
+    const saved = (await listTracked(id, owner)).find((item) => item.opportunityId === parsed.data.opportunityId && item.snapshot);
+    if (!saved) throw new AppError("not_found", "Opportunity not available in this workspace");
     return json({ entry: await saveTracked(id, owner, parsed.data) });
   } catch (error) { return errorResponse(error); }
 }

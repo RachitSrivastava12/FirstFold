@@ -21,7 +21,10 @@ export const ERROR_CODES = [
   "not_found",
   "forbidden",
   "workspace_limit",
+  "workspace_locked",
   "upgrade_required",
+  "auth_required",
+  "refresh_cooldown",
   "internal",
 ] as const;
 
@@ -140,16 +143,34 @@ export const ERROR_CATALOG: Record<ErrorCode, ErrorInfo> = {
     httpStatus: 403,
   },
   workspace_limit: {
-    title: "Your Explorer workspace is ready",
-    message: "Explorer includes one active workspace. Open it from My workspaces, or use Founder Pass to analyse another product.",
+    title: "Your workspaces are full",
+    message: "Explorer includes one website workspace and Founder Pass includes five. Open an existing workspace from Workspaces; re-analysing the same website never uses another one.",
+    retryable: false,
+    httpStatus: 403,
+  },
+  workspace_locked: {
+    title: "This workspace is locked",
+    message: "It came from work you did before signing in and is over your plan's workspace limit. You can still read it; Founder Pass unlocks it.",
     retryable: false,
     httpStatus: 403,
   },
   upgrade_required: {
     title: "This needs Founder Pass",
-    message: "You've used what Explorer includes. Founder Pass adds five research runs and removes the tracker limit.",
+    message: "You've used what Explorer includes. Founder Pass adds five workspaces, ten research refreshes and unlimited saved prospects.",
     retryable: false,
     httpStatus: 402,
+  },
+  auth_required: {
+    title: "Sign in to continue",
+    message: "Customer discovery, market intelligence and your tracker are saved to your account. Sign in with Google or an email code; your website review comes with you.",
+    retryable: false,
+    httpStatus: 401,
+  },
+  refresh_cooldown: {
+    title: "Refreshed recently",
+    message: "Each workspace can be refreshed once every 24 hours.",
+    retryable: false,
+    httpStatus: 429,
   },
   internal: {
     title: "Something went wrong on our side",

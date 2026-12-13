@@ -103,17 +103,18 @@ describe("market synthesis verification", () => {
 });
 
 describe("buyer models", () => {
-  it("never profiles individuals as accounts for prosumer products, and uses Exa for discussions and channels", () => {
+  it("looks for named individuals through their own pages for prosumer products, and uses Exa on every track", () => {
     const policy = sourcePolicy("prosumer_tool", false, true);
-    expect(policy.firecrawl_web.tracks).toEqual(["demand", "distribution"]);
-    expect(policy.exa.tracks).toEqual(["demand", "distribution"]);
+    expect(policy.firecrawl_web.tracks).toEqual(["customers", "demand", "distribution"]);
+    expect(policy.exa.tracks).toEqual(["customers", "demand", "distribution"]);
     expect(policy.github.tracks).toEqual([]);
     const quotas = trackQuotas("prosumer_tool", policy, { webSearches: 8, hnSearches: 8, githubSearches: 5, exaSearches: 3, repoChecks: 3 });
-    expect(quotas.customers).toEqual({ firecrawl_web: 0, exa: 0, hackernews: 0, github: 0 });
+    // Individuals are the main prospects for a prosumer tool.
+    expect(quotas.customers.firecrawl_web + quotas.customers.exa).toBeGreaterThanOrEqual(3);
     // Exa replaces web searches one for one: the total never grows.
     const total = (Object.values(quotas) as Array<Record<string, number>>).reduce((sum, track) => sum + track.firecrawl_web + track.exa, 0);
     expect(total).toBe(8);
-    expect(quotas.demand.exa + quotas.distribution.exa).toBe(3);
+    expect(quotas.customers.exa + quotas.demand.exa + quotas.distribution.exa).toBe(3);
     expect(quotas.demand.firecrawl_web).toBeGreaterThanOrEqual(1);
   });
 
@@ -126,8 +127,9 @@ describe("buyer models", () => {
     const proposal = { archetype: "business_saas", developerAudience: false, businessModel: "", buyer: "trader", endUser: "trader", buyingProcess: "", maturity: "", workflows: [], acquisitionChannels: [], segments: [{ name: "Trading desks", workflow: "w", evidenceToLookFor: "e" }], categoryTerms: [], competitors: [], manualSubstitutes: [] } as Parameters<typeof buildStrategy>[0];
     const prosumer = buildStrategy(proposal, { ...brief, customerType: "prosumers", developerFacing: false } as ProductBrief, true).strategy;
     expect(prosumer.archetype).toBe("prosumer_tool");
-    expect(prosumer.segments).toEqual([]);
-    expect(prosumer.sources.find((source) => source.provider === "exa")?.tracks).toEqual(["demand", "distribution"]);
+    // Segments are kept: for individuals they describe kinds of people to find.
+    expect(prosumer.segments).toHaveLength(1);
+    expect(prosumer.sources.find((source) => source.provider === "exa")?.tracks).toEqual(["customers", "demand", "distribution"]);
     expect(buildStrategy(proposal, { ...brief, customerType: "marketplace", developerFacing: false } as ProductBrief).strategy.archetype).toBe("marketplace");
   });
 });

@@ -11,7 +11,9 @@ import { strategyBuyerModel, LABEL_TEXT, type Opportunity, type OpportunityResea
 import { opportunitiesCsv } from "@/lib/opportunities-csv";
 import type { OpportunityPayload } from "@/lib/server/opportunity-access";
 import { CATEGORY_HINTS, CATEGORY_LABELS, categoryOf, countBy, emptyReason, visibleCategories, type Category } from "@/lib/workspace/opportunity-categories";
+import { researchAllowance } from "@/lib/workspace/allowance";
 import { cn } from "@/lib/utils";
+import { BasisBadge, ProfileLinks } from "@/components/workspace/opportunities/prospect-identity";
 
 export type WebsiteHints = {
   productName: string;
@@ -46,7 +48,7 @@ export function OpportunityExperience({
   const lastNudge = useRef(0);
   const [now, setNow] = useState<number | null>(null);
 
-  const post = useCallback(async (action: "start" | "advance") => {
+  const post = useCallback(async (action: "start" | "advance" | "refresh") => {
     setBusy(true);
     setError("");
     try {
@@ -97,6 +99,7 @@ export function OpportunityExperience({
 
   const result: OpportunityResearch | null = data.research?.result ?? null;
   const { entitlement, restricted } = data;
+  const allowance = researchAllowance(entitlement, data.workspace ?? null);
 
   return (
     <div className="workspace-container space-y-7 py-7 sm:py-9">
@@ -107,6 +110,7 @@ export function OpportunityExperience({
           analysisId={analysisId}
           hints={hints}
           entitlement={entitlement}
+          allowance={allowance}
           busy={busy}
           onStart={() => void post("start")}
         />
@@ -118,7 +122,7 @@ export function OpportunityExperience({
         <section className="border-l-4 border-coral bg-white p-6 shadow-tile">
           <p className="font-mono text-xs tracking-wider text-coral uppercase">Research stopped</p>
           <h2 className="mt-2 font-display text-2xl font-bold">{data.research.error?.title ?? "Research didn’t finish"}</h2>
-          <p className="mt-2 max-w-2xl text-sm text-muted">{data.research.error?.message ?? "Please try again."} Credits for failed runs are returned automatically.</p>
+          <p className="mt-2 max-w-2xl text-sm text-muted">{data.research.error?.message ?? "Please try again."} A run that fails is returned to your allowance automatically.</p>
           {data.research.error?.retryable !== false && (
             <button type="button" disabled={busy} className="mt-4 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-cream disabled:opacity-50" onClick={() => void post("start")}>
               {busy ? "Restarting…" : "Try again"}
@@ -128,6 +132,10 @@ export function OpportunityExperience({
       )}
 
       {error && <p role="alert" className="rounded-xl border border-coral/40 bg-white p-4 text-sm text-coral">{error}</p>}
+
+      {result && !running && (
+        <RefreshBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} refreshesRemaining={entitlement.refreshesRemaining} busy={busy} onRefresh={() => void post("refresh")} />
+      )}
 
       {result && (
         <Results
@@ -158,32 +166,35 @@ export function OpportunityExperience({
   );
 }
 
-function StartPanel({ analysisId, hints, entitlement, busy, onStart }: { analysisId: string; hints: WebsiteHints; entitlement: OpportunityPayload["entitlement"]; busy: boolean; onStart: () => void }) {
-  const canRun = entitlement.founderPass ? entitlement.credits > 0 : !entitlement.freeResearchUsed;
+function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }: { analysisId: string; hints: WebsiteHints; entitlement: OpportunityPayload["entitlement"]; allowance: ReturnType<typeof researchAllowance>; busy: boolean; onStart: () => void }) {
   return (
     <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,1fr)]">
       <div className="border-l-4 border-sun bg-white p-6 shadow-tile sm:p-8">
         <p className="font-hand text-xl text-scribble">Find your first customers</p>
         <h2 className="mt-1 max-w-2xl font-display text-3xl leading-tight font-bold tracking-tight">Who actually buys {hints.productName}?</h2>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted">
-          Research adapts to your buyer. Businesses are found through their own websites; individuals through the public discussions, communities and publications they follow. Confirm or correct who pays, then start.
+          Research looks for named people and companies who match your buyer, and keeps those who asked for something like this apart from those who only fit. Confirm or correct who pays, then start.
         </p>
         <BuyerModelPicker analysisId={analysisId} initial={hints.customerType} />
         <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-sand-deep pt-5">
-          {canRun ? (
+          {allowance.canStart ? (
             <button type="button" disabled={busy} onClick={onStart} className="rounded-full bg-ink px-6 py-3 text-sm font-bold text-cream transition-transform active:scale-[0.98] disabled:opacity-50">
-              {busy ? "Starting research…" : entitlement.founderPass ? "Start research · 1 credit" : "Start my free research"}
+              {busy ? "Starting research…" : "Start research"}
             </button>
+          ) : allowance.locked ? (
+            entitlement.founderPass ? null : <UpgradeButton analysisId={analysisId} label="Unlock 5 workspaces · $19" />
           ) : (
-            <UpgradeButton analysisId={analysisId} label="Get five research runs · $19" />
+            <UpgradeButton analysisId={analysisId} label="Get Founder Pass · $19" />
           )}
           <p className="max-w-sm text-xs leading-relaxed text-muted">
-            {entitlement.founderPass
-              ? `${entitlement.credits} research ${entitlement.credits === 1 ? "credit" : "credits"} left.`
-              : entitlement.freeResearchUsed
-                ? "Your free research run has been used on another workspace."
-                : "Your free run. Takes a few minutes and continues on our servers if you leave."}{" "}
-            Failed runs are refunded.
+            {allowance.locked
+              ? entitlement.founderPass
+                ? "This workspace is locked: you’re using all five Founder Pass workspaces. It stays readable."
+                : "This workspace is locked: Explorer includes one workspace. It stays readable."
+              : allowance.canStart
+                ? "Included with this workspace. Takes a few minutes and continues on our servers if you close the tab."
+                : "Explorer’s included research run was used in another workspace. Founder Pass includes one run in each of five workspaces."}{" "}
+            {allowance.canStart && "A run that fails is returned automatically."}
           </p>
         </div>
       </div>
@@ -206,9 +217,35 @@ function StartPanel({ analysisId, hints, entitlement, busy, onStart }: { analysi
   );
 }
 
+function RefreshBar({ analysisId, allowance, founderPass, refreshesRemaining, busy, onRefresh }: { analysisId: string; allowance: ReturnType<typeof researchAllowance>; founderPass: boolean; refreshesRemaining: number; busy: boolean; onRefresh: () => void }) {
+  const when = allowance.refreshAt ? new Date(allowance.refreshAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sand-deep bg-white px-4 py-3 text-sm">
+      <p className="text-muted">
+        {allowance.locked
+          ? "This workspace is locked, so it can’t be refreshed. Results stay readable."
+          : !founderPass
+            ? "Refreshes re-run research with new sources. They come with Founder Pass."
+            : refreshesRemaining === 0
+              ? "No refreshes left."
+              : when
+                ? `Next refresh available ${when}. ${refreshesRemaining} left.`
+                : `${refreshesRemaining} ${refreshesRemaining === 1 ? "refresh" : "refreshes"} left · one per workspace every 24 hours.`}
+      </p>
+      {allowance.canRefresh ? (
+        <button type="button" disabled={busy} onClick={onRefresh} className="rounded-full border-2 border-ink px-4 py-1.5 text-sm font-bold hover:bg-sand disabled:opacity-50">
+          {busy ? "Starting…" : "Refresh research · uses 1"}
+        </button>
+      ) : !founderPass && !allowance.locked ? (
+        <UpgradeButton analysisId={analysisId} label="Founder Pass · $19" />
+      ) : null}
+    </div>
+  );
+}
+
 function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { analysisId: string; result: OpportunityResearch; founderPass: boolean; hidden: number; saved: Set<string>; onOpen: (item: Opportunity) => void }) {
   const archetype = result.strategy.archetype;
-  const categories = visibleCategories(result, archetype);
+  const categories = visibleCategories(result);
   const counts = countBy(result.opportunities);
   const [category, setCategory] = useState<Category>(() => categories.find((item) => counts[item] > 0) ?? categories[0] ?? "demand");
   const items = result.opportunities.filter((item) => categoryOf(item) === category);
@@ -282,7 +319,7 @@ function Results({ analysisId, result, founderPass, hidden, saved, onOpen }: { a
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-ink p-5 text-cream sm:p-6">
           <div className="max-w-xl">
             <p className="font-display text-xl font-bold">{hidden} more verified {hidden === 1 ? "opportunity" : "opportunities"} from this research</p>
-            <p className="mt-1 text-sm text-cream/70">Founder Pass opens every result with its evidence and draft, full competitor pricing, market gaps, CSV export and five more research runs. $19 once.</p>
+            <p className="mt-1 text-sm text-cream/70">Founder Pass opens every result with its evidence and draft, full competitor pricing, market gaps, CSV export, five workspaces and ten refreshes. $19 once.</p>
           </div>
           <UpgradeButton analysisId={analysisId} label="See all results · $19" tone="light" />
         </div>
@@ -319,11 +356,17 @@ function OpportunityCard({ item, saved, onOpen }: { item: Opportunity; saved: bo
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-full bg-sun-soft px-2.5 py-1 font-bold">{LABEL_TEXT[item.label]}</span>
         <span className="rounded-full border border-sand-deep px-2.5 py-1 font-semibold">{item.compatibility === "direct" ? "Direct product fit" : "Partial product fit"}</span>
-        {intent && <span className="rounded-full border border-sand-deep px-2.5 py-1 text-muted">{intent}</span>}
+        {item.track !== "distribution" ? <BasisBadge item={item} /> : null}
+        {intent && item.track === "demand" && item.demand?.buyingIntent === "stated" && <span className="rounded-full border border-sand-deep px-2.5 py-1 text-muted">{intent}</span>}
         {saved && <span className="ml-auto inline-flex items-center gap-1 font-semibold text-leaf"><BookmarkCheck aria-hidden="true" className="size-3.5" />Saved</span>}
       </div>
       <h3 className="mt-4 font-display text-xl leading-snug font-bold">{item.subject.name}</h3>
+      {item.prospect?.description && <p className="mt-0.5 text-sm text-muted">{item.prospect.description}</p>}
+      {item.prospect && item.prospect.people.length > 0 && (
+        <p className="mt-1 text-xs text-muted">Named on their site: {item.prospect.people.map((person) => (person.role ? `${person.name} (${person.role})` : person.name)).join(", ")}</p>
+      )}
       <p className="mt-1.5 text-sm leading-relaxed">{item.summary}</p>
+      <ProfileLinks item={item} compact />
       {evidence && (
         <blockquote className="mt-4 border-l-2 border-sun pl-3 text-sm leading-relaxed text-muted">
           <span className="line-clamp-3">“{evidence.excerpt}”</span>

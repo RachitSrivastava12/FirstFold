@@ -1,10 +1,13 @@
 import { cacheLife } from "next/cache";
 import { Logo } from "@/components/brand/logo";
+import { contactEmail } from "@/lib/contact";
 
 const links = [
   { href: "#how-it-works", label: "How it works" },
   { href: "#demo", label: "Example report" },
   { href: "#pricing", label: "Pricing" },
+  { href: "/privacy", label: "Privacy Policy" },
+  { href: "/terms", label: "Terms of Service" },
 ] as const;
 
 async function currentYear() {
@@ -13,11 +16,6 @@ async function currentYear() {
   return new Date().getFullYear();
 }
 
-/** Only shown when a real inbox is configured, so there's never a dead link. */
-function contactEmail(): string | null {
-  const email = process.env.NEXT_PUBLIC_CONTACT_EMAIL?.trim();
-  return email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
-}
 
 export async function Footer() {
   const year = await currentYear();

@@ -40,12 +40,12 @@ export const strategyProposalSchema = z.object({
   segments: z
     .array(
       z.object({
-        name: z.string().describe("A type of business, e.g. 'marketing agencies running multi-client campaigns'."),
-        workflow: z.string().describe("The workflow that business runs that the product improves."),
-        evidenceToLookFor: z.string().describe("What their own website would say that shows the workflow, e.g. 'services page listing campaign tracking and reporting for clients'."),
+        name: z.string().describe("A type of business (e.g. 'marketing agencies running multi-client campaigns') or, for prosumer_tool and consumer_app, a type of individual (e.g. 'active Solana memecoin traders who publish their trades')."),
+        workflow: z.string().describe("The workflow that business or person runs that the product improves."),
+        evidenceToLookFor: z.string().describe("What their own website or own public writing would say that shows the workflow, e.g. 'services page listing campaign tracking for clients', or 'a personal blog post reviewing their week of trades'."),
       }),
     )
-    .describe("2 to 4 customer segments to test. Hypotheses: businesses that would plausibly pay, identifiable from their own websites. For a marketplace, the supply-side businesses. Return an empty list for prosumer_tool and consumer_app: individuals are never researched as accounts."),
+    .describe("2 to 4 customer segments to test. Hypotheses: buyers who would plausibly pay, identifiable from pages they control. For businesses: their own websites (and their own job listings). For prosumer_tool and consumer_app: individuals who publish about doing the workflow on their own site, blog or newsletter. For a marketplace, the supply-side businesses."),
   categoryTerms: z.array(z.string()).describe("2 to 6 short phrases naming this product category, e.g. 'url shortener', 'link management'."),
   ...competitorProposalSchema.shape,
 });
@@ -57,7 +57,7 @@ export function strategyMessages(brief: ProductBrief) {
 Rules:
 - Base everything on the product description. Where it doesn't say, choose the most likely answer and keep it general; never invent customers, numbers or facts about the company.
 - Decide who PAYS before anything else. Individuals who pay for a tool for their own trading, creating or freelancing are prosumer_tool, not business_saas, even when the site sounds professional.
-- Segments are hypotheses to test, not findings. Pick businesses whose own websites would show the workflow, and that could plausibly pay the stated price.
+- Segments are hypotheses to test, not findings. For businesses, pick ones whose own websites would show the workflow and that could plausibly pay the stated price. For individual buyers, pick kinds of individuals who write publicly (personal sites, blogs, newsletters) about doing the workflow themselves.
 - Prefer segments the founder could not trivially list themselves: specific business types with a specific workflow, not "small businesses".
 - Competitors: only products you are confident exist and that genuinely overlap. Never the product itself. Give a homepage only when you are sure of the exact domain. No market share or size.
 
@@ -98,7 +98,7 @@ export function sourcePolicy(archetype: ProductArchetype, developerAudience: boo
 function exaPolicy(archetype: ProductArchetype, available: boolean): SourcePolicy["exa"] {
   if (!available) return { tracks: [], reason: "Not used: Exa isn't configured or has no budget for this run." };
   if (archetype === "consumer_app" || archetype === "prosumer_tool") {
-    return { tracks: ["demand", "distribution"], reason: "Semantic search finds public discussions where individuals describe the problem, and the publications and communities they follow. Individuals are never researched as accounts. Takes searches from the web budget, never adds to it." };
+    return { tracks: ["customers", "demand", "distribution"], reason: "Semantic search finds individuals' own sites and posts about the workflow, public discussions where they describe the problem, and the publications they follow. Only the page addresses are used; FirstFold reads and quotes each page itself. Takes searches from the web budget, never adds to it." };
   }
   return { tracks: ["customers", "distribution"], reason: "Semantic company search finds businesses by what they do, without vendor pages or listicles, and the partners that reach them. Takes searches from the web budget, never adds to it." };
 }
@@ -129,13 +129,13 @@ function basePolicy(archetype: ProductArchetype, developerAudience: boolean): Om
       };
     case "consumer_app":
       return {
-        firecrawl_web: { tracks: ["demand", "distribution"], reason: "Consumers ask for apps in public forums; app directories and newsletters reach them. Individual consumers are never researched as accounts." },
+        firecrawl_web: { tracks: ["customers", "demand", "distribution"], reason: "Named individuals are found through their own public sites and posts; consumers ask for apps in public forums; app directories and newsletters reach them." },
         hackernews: { tracks: [], reason: "Not used: few consumers of this kind of product are there." },
         github: { tracks: [], reason: "Not used: not relevant to consumer apps." },
       };
     case "prosumer_tool":
       return {
-        firecrawl_web: { tracks: ["demand", "distribution"], reason: "Individual buyers describe their problems in public forums and follow niche publications, creators and communities. Individuals are never researched as accounts." },
+        firecrawl_web: { tracks: ["customers", "demand", "distribution"], reason: "Individual buyers are found through their own sites, blogs and newsletters where they describe doing the workflow; they describe problems in public forums and follow niche publications and communities." },
         hackernews: developerAudience
           ? { tracks: ["demand"], reason: "Technical users of this kind of tool sometimes discuss it on Hacker News; kept small." }
           : { tracks: [], reason: "Not used: these buyers rarely discuss purchases there." },
@@ -160,8 +160,8 @@ export function trackQuotas(archetype: ProductArchetype, policy: SourcePolicy, l
     developer_infrastructure: { customers: 0.35, demand: 0.35, distribution: 0.3 },
     business_saas: { customers: 0.45, demand: 0.3, distribution: 0.25 },
     local_business: { customers: 0.5, demand: 0.2, distribution: 0.3 },
-    consumer_app: { customers: 0, demand: 0.55, distribution: 0.45 },
-    prosumer_tool: { customers: 0, demand: 0.5, distribution: 0.5 },
+    consumer_app: { customers: 0.3, demand: 0.4, distribution: 0.3 },
+    prosumer_tool: { customers: 0.4, demand: 0.35, distribution: 0.25 },
     marketplace: { customers: 0.4, demand: 0.3, distribution: 0.3 },
   };
   // Largest-remainder allocation keeps the combined Firecrawl + Exa plan
@@ -237,10 +237,7 @@ export function buildStrategy(proposal: StrategyProposal, brief: ProductBrief, e
       maturity: clean(proposal.maturity, 200) || null,
       workflows: proposal.workflows.map((item) => clean(item, 200)).filter(Boolean).slice(0, 5),
       acquisitionChannels: proposal.acquisitionChannels.map((item) => clean(item, 200)).filter(Boolean).slice(0, 5),
-      segments:
-        archetype === "consumer_app" || archetype === "prosumer_tool"
-          ? []
-          : proposal.segments
+      segments: proposal.segments
               .filter((segment) => segment.name.trim() && segment.workflow.trim())
               .slice(0, 4)
               .map((segment, index) => ({ id: `S${index + 1}`, name: clean(segment.name, 120), workflow: clean(segment.workflow, 240), evidenceToLookFor: clean(segment.evidenceToLookFor, 240) })),
@@ -258,7 +255,7 @@ export function strategyForPrompt(strategy: ResearchStrategy): string {
       `Buyer: ${strategy.buyer}. End user: ${strategy.endUser}.`,
       `Buying process: ${strategy.buyingProcess}`,
       `Workflows it improves: ${strategy.workflows.join("; ") || "unknown"}`,
-      `Customer segment hypotheses:\n${strategy.segments.map((segment) => `  ${segment.id}: ${segment.name}. Workflow: ${segment.workflow}. Evidence: ${segment.evidenceToLookFor}`).join("\n") || "  none (individual buyers are never researched as accounts)"}`,
+      `Customer segment hypotheses:\n${strategy.segments.map((segment) => `  ${segment.id}: ${segment.name}. Workflow: ${segment.workflow}. Evidence: ${segment.evidenceToLookFor}`).join("\n") || "  none"}`,
       `Category terms: ${strategy.categoryTerms.join(", ") || "none"}`,
     ].join("\n"),
   );

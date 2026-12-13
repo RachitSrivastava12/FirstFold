@@ -53,14 +53,21 @@ const COMMERCIAL_CRITERIA = [
 ];
 
 /**
- * Final validation (approved 2026-12-12): three product types, combined ceiling $3.
- * Research limits per run, as proposed: 8 web searches (Exa replaces some, within the
- * same total), 8 HN, 5 GitHub, 22 research reads (competitor homepages and pricing
- * included), 14 research model calls, $1 hard stop. Website analysis reads (8) and its
- * model calls (2) are metered separately.
+ * Named-prospect validation (approved 2026-12-13): four products, combined
+ * ceiling $3 (estimate $2.50). Research limits per run: 12 paid searches (Exa
+ * replaces up to 4 within that total), 8 HN, 5 GitHub, 32 research reads
+ * (competitor homepages and pricing included), up to 20 model requests in all,
+ * 20 free HN profile look-ups, $0.70 hard stop per run. Website analysis reads
+ * (8) are metered separately.
  */
-const FINAL_CAPS = { firecrawlSearches: 8, hnRequests: 8, githubRequests: 5, researchReads: 22, analysisReads: 8, modelRequests: 16, firecrawlCredits: 60, exaRequests: 3, budgetUsd: 1 };
-const FINAL_RESEARCH = { webSearches: 8, hnSearches: 8, githubSearches: 5, scrapes: 22, sourcesAssessed: 36, exaSearches: 3, repoChecks: 2, competitorChecks: 5, pricingReads: 4 };
+const FINAL_CAPS = { firecrawlSearches: 12, hnRequests: 8, githubRequests: 5, researchReads: 32, analysisReads: 8, modelRequests: 20, firecrawlCredits: 80, exaRequests: 4, hnProfileRequests: 20, budgetUsd: 0.7 };
+const FINAL_RESEARCH = { webSearches: 12, hnSearches: 8, githubSearches: 5, scrapes: 32, sourcesAssessed: 56, exaSearches: 4, repoChecks: 2, competitorChecks: 5, pricingReads: 4 };
+const PROSPECT_CRITERIA = [
+  "Customer and demand results name a real person or organisation, verified on the cited page; nobody is invented.",
+  "Every profile link was published by the prospect (own site, own platform page, or own HN profile); none is guessed.",
+  "Active demand (asked in their own words) is never mixed up with inferred fit.",
+  "Aim: 10 to 20 qualified named prospects where the evidence supports them (a quality target, not a quota).",
+];
 const MARKET_CRITERIA = [
   "Competitors are real alternatives a buyer would compare; capabilities and pricing are quoted verbatim from their own pages, or shown as not published.",
   "Pain points cite real public evidence; 'repeated' only with independent voices.",
@@ -73,23 +80,31 @@ const BENCHMARKS: Record<string, Benchmark> = {
     why: "B2B marketing and developer SaaS (links and campaign tooling). Earlier runs found builders and blog posts; this checks the customers and distribution tracks.",
     caps: FINAL_CAPS,
     research: FINAL_RESEARCH,
-    engineeringCriteria: [...ENGINEERING_CRITERIA, "Strategy classifies it as business SaaS (developer audience allowed); no GitHub demand queries are planned."],
+    engineeringCriteria: [...ENGINEERING_CRITERIA, ...PROSPECT_CRITERIA, "Strategy classifies it as business SaaS (developer audience allowed); no GitHub demand queries are planned."],
     commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
   },
   trenchers: {
     url: "https://trenchers.ai",
-    why: "Prosumer trading product: individual traders pay. Checks that no B2B company discovery is forced on it and that demand and communities come from public discussions.",
+    why: "Prosumer trading product: individual traders pay. Checks that prospects are actual individual traders found through their own public writing, with demand and communities secondary.",
     caps: FINAL_CAPS,
     research: FINAL_RESEARCH,
-    engineeringCriteria: [...ENGINEERING_CRITERIA, "Strategy identifies individual traders as the payer (prosumer or consumer); the customers track has no company segments."],
+    engineeringCriteria: [...ENGINEERING_CRITERIA, ...PROSPECT_CRITERIA, "Strategy identifies individual traders as the payer (prosumer or consumer); customer segments describe kinds of traders, not companies."],
     commercialCriteria: [...COMMERCIAL_CRITERIA, "Competitors include real trading terminals/bots a trader would compare (not hardcoded).", ...MARKET_CRITERIA],
+  },
+  firstfold: {
+    url: "https://firstfold-zeta.vercel.app",
+    why: "This product: early-stage founders (indie and B2B) who need first customers. Checks individual founders and small teams found through their own public writing.",
+    caps: FINAL_CAPS,
+    research: FINAL_RESEARCH,
+    engineeringCriteria: [...ENGINEERING_CRITERIA, ...PROSPECT_CRITERIA],
+    commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
   },
   resend: {
     url: "https://resend.com",
     why: "Developer infrastructure (transactional email API). Checks that the strategy switches to developer sources: HN and GitHub for demand, integrations for distribution.",
     caps: FINAL_CAPS,
     research: FINAL_RESEARCH,
-    engineeringCriteria: [...ENGINEERING_CRITERIA, "Strategy classifies it as developer infrastructure; HN and GitHub are used for demand.", "Self-hosting requirements are rejected for a managed service."],
+    engineeringCriteria: [...ENGINEERING_CRITERIA, ...PROSPECT_CRITERIA, "Strategy classifies it as developer infrastructure; HN and GitHub are used for demand.", "Self-hosting requirements are rejected for a managed service."],
     commercialCriteria: [...COMMERCIAL_CRITERIA, ...MARKET_CRITERIA],
   },
 };
@@ -246,6 +261,13 @@ function liveReport(
       lines.push(
         `### ${index + 1}. ${item.subject.name} (${item.subject.kind}, ${item.relationship}): ${LABEL_TEXT[item.label]}`,
         `- Who: ${item.subject.url ?? "no URL"} (identity: ${item.subject.identity})`,
+        ...(item.prospect
+          ? [
+              `- Prospect: ${item.prospect.kind}, basis ${item.prospect.basis}${item.prospect.description ? `; ${item.prospect.description}` : ""}; website ${item.prospect.website ?? "none"}`,
+              `- Profiles: ${item.prospect.profiles.map((profile) => `${profile.kind} ${profile.url} (${profile.verifiedVia})`).join(", ") || "none published"}`,
+              ...(item.prospect.people.length ? [`- People named on their site: ${item.prospect.people.map((person) => `${person.name}${person.role ? ` (${person.role})` : ""}`).join("; ")}`] : []),
+            ]
+          : []),
         `- Source: ${first.url} (${first.provider}, published ${first.publishedAt?.slice(0, 10) ?? "unknown"}, author ${first.author ?? "n/a"})`,
         ...item.evidence.map((evidence) => `- Quote [${evidence.role}]: "${evidence.excerpt}"`),
         `- Summary: ${item.summary}`,

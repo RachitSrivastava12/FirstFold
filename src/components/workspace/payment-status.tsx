@@ -12,7 +12,7 @@ type State = "checking" | "confirmed" | "pending" | "failed" | "unverified" | "d
 export function PaymentStatus({ analysisId, paymentId }: { analysisId: string; paymentId: string | null }) {
   const router = useRouter();
   const [state, setState] = useState<State>("checking");
-  const [credits, setCredits] = useState<number | null>(null);
+  const [refreshes, setRefreshes] = useState<number | null>(null);
 
   useEffect(() => {
     let attempts = 0;
@@ -28,7 +28,7 @@ export function PaymentStatus({ analysisId, paymentId }: { analysisId: string; p
         const body = await response.json();
         if (paymentId) next = body.state ?? "pending";
         else next = body.entitlement?.founderPass ? "confirmed" : "pending";
-        if (typeof body.entitlement?.credits === "number") setCredits(body.entitlement.credits);
+        if (typeof body.entitlement?.refreshesRemaining === "number") setRefreshes(body.entitlement.refreshesRemaining);
       } catch {
         next = "pending";
       }
@@ -60,7 +60,7 @@ export function PaymentStatus({ analysisId, paymentId }: { analysisId: string; p
   const text: Record<State, string> = {
     checking: "Checking your payment with Dodo Payments…",
     pending: "Payment received by checkout. Waiting for Dodo Payments to confirm it; Founder Pass unlocks as soon as it does.",
-    confirmed: `Founder Pass is active${credits === null ? "" : ` · ${credits} research ${credits === 1 ? "credit" : "credits"} available`}. Every result is now unlocked.`,
+    confirmed: `Founder Pass is active${refreshes === null ? "" : ` · ${refreshes} ${refreshes === 1 ? "refresh" : "refreshes"} available`}. Every result is now unlocked, with five workspaces.`,
     failed: "The payment didn't complete, so Founder Pass wasn't activated. You can try again from any upgrade button.",
     unverified: `We couldn't match this payment to your workspace, so nothing was unlocked. If you were charged, contact us with payment ID ${paymentId ?? "from your receipt"}.`,
     delayed: "Your payment hasn't been confirmed yet. It will unlock automatically once Dodo Payments confirms it; refresh this page in a few minutes.",

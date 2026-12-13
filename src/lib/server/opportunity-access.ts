@@ -1,6 +1,6 @@
 import { toOpportunityView, type OpportunityView } from "@/lib/server/opportunities/pipeline";
 import { RESEARCH_TRACKS, type Competitor, type Opportunity, type OpportunityResearch } from "@/lib/intelligence/opportunities";
-import { entitlement } from "@/lib/server/product-store";
+import { entitlement, refreshAvailableAt, workspaceForAnalysis, type Entitlement } from "@/lib/server/product-store";
 import type { AnalysisStore } from "@/lib/server/store/types";
 
 /**
@@ -79,9 +79,18 @@ export function visibleOpportunityView(view: OpportunityView | null, founderPass
   };
 }
 
+export type WorkspacePlanState = {
+  /** False when the workspace is over the plan's limit (readable, but no new research or saves). */
+  active: boolean;
+  includedRunUsed: boolean;
+  /** When a refresh becomes possible again (24-hour cooldown); null when it can refresh now. */
+  refreshAvailableAt: string | null;
+};
+
 export type OpportunityPayload = {
   research: OpportunityView | null;
-  entitlement: { founderPass: boolean; credits: number; freeResearchUsed: boolean };
+  entitlement: Entitlement;
+  workspace: WorkspacePlanState | null;
   restricted: Restricted;
   /** Kept for older clients: hidden opportunities. */
   hiddenCount: number;
@@ -89,11 +98,12 @@ export type OpportunityPayload = {
 
 /** Everything a workspace page needs about research, already projected for the owner's plan. */
 export async function opportunityPayload(store: AnalysisStore, analysisId: string, owner: string): Promise<OpportunityPayload> {
-  const [run, access] = await Promise.all([store.getResearch(analysisId, "opportunities"), entitlement(owner)]);
-  if (!run) return { research: null, entitlement: access, restricted: NOTHING_RESTRICTED, hiddenCount: 0 };
+  const [run, access, space] = await Promise.all([store.getResearch(analysisId, "opportunities"), entitlement(owner), workspaceForAnalysis(analysisId, owner)]);
+  const workspace = space ? { active: space.active, includedRunUsed: space.includedRunUsed, refreshAvailableAt: refreshAvailableAt(space) } : null;
+  if (!run) return { research: null, entitlement: access, workspace, restricted: NOTHING_RESTRICTED, hiddenCount: 0 };
   const view = toOpportunityView(run);
   const counted = restrictedCounts(view.result, access.founderPass);
   const liveDetails = !access.founderPass && (view.live?.competitors ?? []).some((item) => item.profile && (item.profile.capabilities.length > 0 || item.profile.pricing.model !== "not_published"));
   const restricted = { ...counted, competitorDetails: counted.competitorDetails || liveDetails };
-  return { research: visibleOpportunityView(view, access.founderPass), entitlement: access, restricted, hiddenCount: restricted.opportunities };
+  return { research: visibleOpportunityView(view, access.founderPass), entitlement: access, workspace, restricted, hiddenCount: restricted.opportunities };
 }

@@ -158,8 +158,9 @@ describe("Exa (optional provider)", () => {
   });
 
   it("finds companies by description, replacing (not adding) web searches, and quotes only the page it read", async () => {
-    const plain = await runOfflineEvaluation(withExa);
-    const { world, result } = await runOfflineEvaluation(withExa, { exa: true, limits: { exaSearches: 2 } });
+    // At the original 8-search budget the scripted plan fills every web slot, so Exa must replace one.
+    const plain = await runOfflineEvaluation(withExa, { limits: { webSearches: 8 } });
+    const { world, result } = await runOfflineEvaluation(withExa, { exa: true, limits: { webSearches: 8, exaSearches: 2 } });
     expect(world.calls.exa).toHaveLength(1);
     const [call] = world.calls.exa;
     expect(call.apiKey).toBe("scripted-exa-key");
@@ -399,12 +400,32 @@ describe("access and safety", () => {
     expect(world.calls.scrape.some((url) => url.includes("agency-corp.com"))).toBe(false);
   });
 
+  it("asks again without the time filter when web search returns only encoded redirects", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const original = world.deps.searchWeb!;
+    const filters: (string | undefined)[] = [];
+    world.deps.searchWeb = (async (request: { query: string; tbs?: string }) => {
+      filters.push(request.tbs);
+      if (request.tbs) return [{ url: "https://google.com/goto?url=CAESZQHEIkXX", title: "x", description: "", position: 1 }];
+      return original(request as Parameters<typeof original>[0]);
+    }) as typeof world.deps.searchWeb;
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    const result = toOpportunityView(run!).result!;
+    expect(filters.some((value) => value !== undefined)).toBe(true);
+    // Opaque pages are retried without the filter while the search budget lasts; retries are budgeted searches.
+    const filtered = filters.filter((value) => value !== undefined).length;
+    const opaque = result.rejected.filter((item) => item.reason === "opaque_redirect").length;
+    expect(opaque).toBeLessThan(filtered);
+    expect(result.usage.firecrawlSearches).toBe(filters.length);
+  });
+
   it("is rate limited per owner", async () => {
     const world = scriptedWorld(LINKWELL);
     const { fixtureWebsite } = await import("@/test/fixtures");
     const ids = [];
     for (let index = 0; index < 6; index += 1) {
-      const { id } = await world.store.createOrReuse({ ownerHash: EVAL_OWNER, submittedUrl: `https://p${index}.example`, normalizedUrl: `https://p${index}.example/`, domain: `p${index}.example`, dedupeWindowSeconds: 0 });
+      const { id } = await world.store.createOrReuse({ ownerHash: EVAL_OWNER, submittedUrl: `https://p${index}.linkwell.example`, normalizedUrl: `https://p${index}.linkwell.example/`, domain: `p${index}.linkwell.example`, dedupeWindowSeconds: 0 });
       await world.store.saveProfile(id, { profile: LINKWELL.profile, website: fixtureWebsite, usage: { provider: "gemini", model: "m", promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: null, attempts: 1 }, schemaVersion: 3 });
       ids.push(id);
     }

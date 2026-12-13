@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import DodoPayments from "dodopayments";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmFounderPayment, createFounderCheckout, paymentsConfig, setPaymentsClientFactory, verifyWebhook, type PaymentsConfig } from "@/lib/server/payments";
-import { claimResearchAccess, entitlement } from "@/lib/server/product-store";
+import { assignMemoryWorkspace, claimResearch, entitlement, resetMemoryProductStore } from "@/lib/server/product-store";
 import { POST as webhookPOST } from "@/app/api/payments/webhook/route";
 
 const OWNER = "a".repeat(64);
@@ -74,11 +74,7 @@ beforeEach(() => {
   payments = new Map();
   sessions = [];
   productPrice = { ...REAL_PRICE };
-  const memory = (globalThis as { __ffProduct?: { entitlements: Map<string, unknown>; checkouts: Map<string, unknown>; payments: Map<string, unknown>; access: Map<string, unknown> } }).__ffProduct;
-  memory?.entitlements.clear();
-  memory?.checkouts.clear();
-  memory?.payments.clear();
-  memory?.access.clear();
+  resetMemoryProductStore();
   installFakeDodo();
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -117,16 +113,16 @@ describe("checkout", () => {
 });
 
 describe("granting", () => {
-  it("grants the pass and five credits exactly once, across duplicate webhooks and the founder's return", async () => {
+  it("grants the pass and ten refreshes exactly once, across duplicate webhooks and the founder's return", async () => {
     const { sessionId } = await checkout();
     payments.set("pay_1", payment({ checkout_session_id: sessionId }));
     expect((await webhookPOST(webhookRequest(succeeded()))).status).toBe(200);
-    expect(await entitlement(OWNER)).toMatchObject({ founderPass: true, credits: 5 });
+    expect(await entitlement(OWNER)).toMatchObject({ founderPass: true, refreshesRemaining: 10 });
     // Retried delivery, a new delivery ID and the return page all see the same payment.
     expect((await webhookPOST(webhookRequest(succeeded()))).status).toBe(200);
     expect((await webhookPOST(webhookRequest(succeeded(), { id: "msg_2" }))).status).toBe(200);
     expect(await confirmFounderPayment("pay_1", OWNER)).toMatchObject({ state: "already_granted" });
-    expect(await entitlement(OWNER)).toMatchObject({ founderPass: true, credits: 5 });
+    expect(await entitlement(OWNER)).toMatchObject({ founderPass: true, refreshesRemaining: 10 });
   });
 
   it("confirms on return before the webhook arrives, and the late webhook adds nothing", async () => {
@@ -134,7 +130,7 @@ describe("granting", () => {
     payments.set("pay_1", payment({ checkout_session_id: sessionId }));
     expect(await confirmFounderPayment("pay_1", OWNER)).toMatchObject({ state: "granted" });
     await webhookPOST(webhookRequest(succeeded()));
-    expect((await entitlement(OWNER)).credits).toBe(5);
+    expect((await entitlement(OWNER)).refreshesRemaining).toBe(10);
   });
 
   it("checks the $19 price as Dodo charges it: tax inside the total for a tax-inclusive price", async () => {
@@ -216,13 +212,15 @@ describe("granting", () => {
     expect(await confirmFounderPayment("pay_1")).toMatchObject({ state: "rejected", reason: expect.stringMatching(/mode/) });
   });
 
-  it("spends purchased credits on new research after the free run", async () => {
+  it("unlocks an included run in each new workspace, without spending refreshes", async () => {
     const { sessionId } = await checkout();
     payments.set("pay_1", payment({ checkout_session_id: sessionId }));
     await confirmFounderPayment("pay_1");
-    expect(await claimResearchAccess("22222222-2222-4222-8222-222222222222", OWNER)).toBe("free");
-    expect(await claimResearchAccess("33333333-3333-4333-8333-333333333333", OWNER)).toBe("credit");
-    expect((await entitlement(OWNER)).credits).toBe(4);
+    assignMemoryWorkspace(OWNER, "one.example", "one.example", "22222222-2222-4222-8222-222222222222");
+    assignMemoryWorkspace(OWNER, "two.example", "two.example", "33333333-3333-4333-8333-333333333333");
+    expect(await claimResearch("22222222-2222-4222-8222-222222222222", OWNER, false)).toBe("included");
+    expect(await claimResearch("33333333-3333-4333-8333-333333333333", OWNER, false)).toBe("included");
+    expect((await entitlement(OWNER)).refreshesRemaining).toBe(10);
   });
 });
 

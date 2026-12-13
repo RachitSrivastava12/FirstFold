@@ -21,15 +21,13 @@ const plans: Plan[] = [
     name: "Explorer",
     price: "$0",
     cadence: "no card needed",
-    summary: "Understand your product and test one real opportunity search.",
+    summary: "Understand your product and test one real customer search.",
     features: [
-      "Product understanding",
-      "One active product workspace",
-      "Website review and first improvements",
-      "One free opportunity research run, on our servers",
-      "Three qualified opportunities with evidence and editable drafts",
+      "Website review, no account needed",
+      "One workspace with one included research run",
+      "Three qualified prospects with evidence and editable drafts",
       "Verified competitors, one pain point and one experiment",
-      "Track up to three opportunities",
+      "Save up to three prospects",
       "Pre-researched example workspace",
     ],
     cta: "Analyse my website",
@@ -42,12 +40,12 @@ const plans: Plan[] = [
     summary: "Turn evidence into a focused customer workflow.",
     lead: "Everything in Free, plus",
     features: [
-      "All qualified results from completed research",
-      "Five additional research credits, one per new analysis",
+      "Five workspaces, each with one included research run",
+      "Ten refreshes shared across workspaces (one per workspace a day)",
+      "Every qualified prospect from your research",
       "Competitor capabilities and published pricing, quoted from their pages",
       "Every pain point, market gap and experiment",
-      "Unlimited tracker, notes, statuses and CSV export",
-      "CSV export",
+      "Unlimited saved prospects, drafts and CSV export (fair use)",
     ],
     cta: "Start with a free analysis",
     featured: true,
@@ -111,7 +109,7 @@ export function Pricing() {
           eyebrow="Pricing"
           align="center"
           title="Start free. Pay once when you need the full picture."
-          description="Founder Pass is $19 once, with five research credits. No unlimited usage or subscription."
+          description="Founder Pass is $19 once: five workspaces and ten refreshes. No subscription."
         />
 
         <div className="relative mx-auto mt-14 grid max-w-4xl gap-5 md:grid-cols-2">

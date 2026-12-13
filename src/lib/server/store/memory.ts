@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FounderContext } from "@/lib/intelligence/opportunities";
+import { assignMemoryWorkspace } from "@/lib/server/product-store";
+import { workspaceDomain } from "@/lib/workspace/domain";
 import type { StageError } from "@/lib/analysis/errors";
 import type { StageId } from "@/lib/analysis/stages";
 import { canClaim, canRetry, deriveAnalysisState, initialStageRecords } from "@/lib/analysis/state";
@@ -60,6 +62,9 @@ export class MemoryAnalysisStore implements AnalysisStore {
     if (existing) return { id: existing.record.id, reused: true };
 
     const id = randomUUID();
+    // Same workspace rules as create_workspace_analysis (memory twin for local development).
+    const workspace = workspaceDomain(input.domain);
+    assignMemoryWorkspace(input.ownerHash, workspace.workspace, workspace.host, id);
     const timestamp = this.now().toISOString();
     this.analyses.set(id, {
       ownerHash: input.ownerHash,
@@ -174,10 +179,16 @@ export class MemoryAnalysisStore implements AnalysisStore {
     return structuredClone(rest);
   }
 
-  async startResearch(analysisId: string, kind: ResearchKind) {
+  async restartResearch(analysisId: string, kind: ResearchKind) {
+    const existing = this.entry(analysisId).research.get(kind);
+    if (!existing || (existing.status !== "failed" && existing.status !== "completed")) return false;
+    return this.startResearch(analysisId, kind, true);
+  }
+
+  async startResearch(analysisId: string, kind: ResearchKind, restart = false) {
     const entry = this.entry(analysisId);
     const existing = entry.research.get(kind);
-    if (existing && existing.status !== "failed") return false;
+    if (existing && existing.status !== "failed" && !restart) return false;
     const now = this.now().toISOString();
     // A restart gets a new budget; the failed attempt's id can no longer reserve.
     if (existing?.runId) this.liveRunIds.delete(existing.runId);

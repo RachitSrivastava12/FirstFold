@@ -34,7 +34,7 @@ export const RESEARCH_TRACKS = ["customers", "demand", "distribution"] as const;
 export type ResearchTrack = (typeof RESEARCH_TRACKS)[number];
 
 export const TRACK_LABELS: Record<ResearchTrack, string> = {
-  customers: "Potential customers",
+  customers: "Named prospects",
   demand: "Active demand",
   distribution: "Distribution",
 };
@@ -108,6 +108,7 @@ export type SourceType = (typeof SOURCE_TYPES)[number];
 export const ACTION_KINDS = [
   "reply_in_thread",
   "contact_company",
+  "contact_person",
   "submit_listing",
   "pitch_newsletter",
   "join_community",
@@ -364,6 +365,51 @@ export const marketSchema = z.object({
 });
 export type MarketSynthesis = z.infer<typeof marketSchema>;
 
+/* ----------------------------------------------------------------------------
+ * Named prospects
+ *
+ * Every customer or demand result names who it is. Profiles are listed only
+ * when verified: linked from the prospect's own site, the source page they
+ * wrote, or returned by an official API for that account. People at an
+ * organisation are listed only when the organisation's own page names them
+ * with their role. Nothing here is guessed or enriched.
+ * ------------------------------------------------------------------------- */
+
+export const PROFILE_KINDS = ["website", "x", "linkedin", "github", "hackernews", "youtube", "bluesky", "mastodon", "substack", "other"] as const;
+export type ProfileKind = (typeof PROFILE_KINDS)[number];
+
+export const profileLinkSchema = z.object({
+  kind: z.enum(PROFILE_KINDS),
+  url: httpUrl,
+  /** own_site: linked from their own website. source_page: the page they wrote. provider_api: the account an official API returned. */
+  verifiedVia: z.enum(["own_site", "source_page", "provider_api"]),
+});
+export type ProfileLink = z.infer<typeof profileLinkSchema>;
+
+export const namedPersonSchema = z.object({
+  name: z.string().min(2).max(120),
+  role: z.string().max(160).nullable(),
+  /** The organisation's own page that names them. */
+  sourceUrl: httpUrl,
+  /** Text from that page containing the name (and role, when given). */
+  quote: z.string().max(300),
+});
+export type NamedPerson = z.infer<typeof namedPersonSchema>;
+
+export const prospectSchema = z.object({
+  kind: z.enum(["person", "organization"]),
+  name: z.string().min(1).max(160),
+  /** Role, industry or what the business does, in the source's words or a plain summary of them. */
+  description: z.string().max(300).nullable(),
+  website: httpUrl.nullable(),
+  profiles: z.array(profileLinkSchema).max(8),
+  /** Decision-makers named on the organisation's own pages. */
+  people: z.array(namedPersonSchema).max(5),
+  /** active_demand: they asked, complained or sought an alternative in their own words. inferred_fit: they match the buyer, nothing more. */
+  basis: z.enum(["active_demand", "inferred_fit"]),
+});
+export type Prospect = z.infer<typeof prospectSchema>;
+
 export const opportunitySchema = z.object({
   /** Stable across re-runs: derived from the canonical source URL. */
   id: z.string().min(8).max(64),
@@ -432,6 +478,8 @@ export const opportunitySchema = z.object({
   /** Editable first message, only where a message is appropriate. Never sent automatically. */
   messageDraft: z.string().max(1200).nullable(),
   discoveredVia: z.object({ provider: z.enum(SOURCE_PROVIDERS), track: z.enum(RESEARCH_TRACKS), angle: z.enum(SEARCH_ANGLES), query: z.string().max(300) }),
+  /** Who this is, for customer and demand results. Absent on channels and on results from before named prospects. */
+  prospect: prospectSchema.nullable().optional(),
 });
 export type Opportunity = z.infer<typeof opportunitySchema>;
 
@@ -453,6 +501,8 @@ export const usageSchema = z.object({
   githubRequests: z.number().int().min(0),
   /** Exa searches (optional provider; 0 when not configured). */
   exaRequests: z.number().int().min(0).default(0),
+  /** Cost reported by Exa itself (costDollars.total), when it reports one. */
+  exaReportedUsd: z.number().min(0).default(0),
   /** GitHub repository look-ups (part of githubRequests). */
   repoChecks: z.number().int().min(0).default(0),
   llmCalls: z.number().int().min(0),

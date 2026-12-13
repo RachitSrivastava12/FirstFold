@@ -11,6 +11,7 @@ export type CreateAnalysisInput = {
   ownerHash: string;
   submittedUrl: string;
   normalizedUrl: string;
+  /** The website's hostname. Its registrable domain decides the workspace (lib/workspace/domain). */
   domain: string;
   dedupeWindowSeconds: number;
 };
@@ -115,6 +116,8 @@ export interface AnalysisStore {
   getResearch(analysisId: string, kind: ResearchKind): Promise<ResearchRun | null>;
   /** Creates a run, or resets a failed one. False when a run already exists. */
   startResearch(analysisId: string, kind: ResearchKind): Promise<boolean>;
+  /** Restarts a completed or failed run (a paid refresh) with a fresh run id and budget. */
+  restartResearch(analysisId: string, kind: ResearchKind): Promise<boolean>;
   /** Leases the current step; returns a token, or null. Marks the run failed when attempts are used up. */
   claimResearch(analysisId: string, kind: ResearchKind, leaseSeconds: number, maxAttempts: number): Promise<string | null>;
   /** Saves a step outcome if `token` still holds the lease. */

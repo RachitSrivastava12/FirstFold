@@ -56,11 +56,12 @@ export function planMessages(brief: ProductBrief, strategy: ResearchStrategy, co
     .join("\n");
   const system = `You plan web searches for three separate research tracks.
 
-TRACK customers — find REAL BUSINESSES whose own websites show they run a workflow the product improves.
-- One query per segment hypothesis (angle segment_workflow, give its segmentId). When given an exa quota, use exa for the segments first and web for the rest.
-- Write the words that business would use on its own services, about or case-study page: the business type plus the workflow. Example for a link-tracking product: "digital marketing agency multi-client campaign reporting services".
+TRACK customers — find NAMED buyers on pages they control: businesses whose own websites (or own job listings) show they run a workflow the product improves, or, for individual buyers, people whose own site, blog or newsletter shows they do the workflow themselves.
+- One query per segment hypothesis (angle segment_workflow, give its segmentId); with spare quota, a second query per segment with different words. When given an exa quota, use exa for the segments first and web for the rest.
+- Businesses: write the words that business would use on its own services, about or case-study page: the business type plus the workflow. Example for a link-tracking product: "digital marketing agency multi-client campaign reporting services". A job-listing query is also good when hiring for the workflow is likely: "hiring growth marketer manage campaign links agency".
+- Individuals (segments describing people): write the words a person uses on their own blog or site in the first person. Example for a trading tool: "my solana memecoin trading journal weekly trade review". Never a question.
 - Never write a question, never name the product category ("url shortener") or a competitor, and never use words like best, guide, tips, how to, software or tools: those find vendors, blogs and listicles instead of businesses.
-- Provider exa (only when given an exa quota): describe the kind of company as its own homepage would, in one sentence. Example: "a digital marketing agency that runs paid campaigns and monthly reporting for retail clients".
+- Provider exa (only when given an exa quota): describe the page in one sentence. For a business, as its own homepage would read: "a digital marketing agency that runs paid campaigns and monthly reporting for retail clients". For an individual, as their own page would read: "a personal blog where a crypto trader reviews their Solana memecoin trades each week".
 
 TRACK demand — find PEOPLE ASKING for a solution right now.
 - Provider exa (only when given an exa demand quota): describe the discussion page itself in one sentence, as it would read. Example for a trading tool: "a forum thread where crypto traders complain their sniping bot executes too slowly and ask what to use instead".

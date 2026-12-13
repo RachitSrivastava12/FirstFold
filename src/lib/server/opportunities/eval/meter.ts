@@ -29,6 +29,8 @@ export type MeterCaps = {
   githubRequests: number;
   /** Exa searches. Absent or 0: any Exa request is refused. */
   exaRequests?: number;
+  /** Hacker News profile look-ups (free official API). Default 20. */
+  hnProfileRequests?: number;
   /** Hard ceiling at list prices, enforced before each paid request. */
   budgetUsd?: number;
   prices?: MeterPrices;
@@ -54,7 +56,7 @@ export const DEFAULT_METER_PRICES: MeterPrices = {
 };
 
 export type Phase = "analysis" | "research";
-type Kind = "firecrawl_search" | "firecrawl_scrape" | "firecrawl_map" | "model" | "hackernews" | "github" | "exa";
+type Kind = "firecrawl_search" | "firecrawl_scrape" | "firecrawl_map" | "model" | "hackernews" | "hn_profile" | "github" | "exa";
 
 export type LedgerEntry = {
   phase: Phase;
@@ -102,6 +104,8 @@ function classify(url: URL): Kind | null {
   }
   if (url.hostname === "generativelanguage.googleapis.com") return "model";
   if (url.hostname === "hn.algolia.com") return "hackernews";
+  // Official HN user API (free): the links a person wrote in their own profile.
+  if (url.hostname === "hacker-news.firebaseio.com") return /^\/v0\/user\/[\w-]+\.json$/.test(url.pathname) ? "hn_profile" : null;
   if (url.hostname === "api.github.com") return "github";
   if (url.hostname === "api.exa.ai") return url.pathname === "/search" ? "exa" : null;
   return null;
@@ -153,6 +157,7 @@ export function installMeter(caps: MeterCaps, target: { fetch: typeof fetch } = 
     if (kind === "model" && count((entry) => entry.kind === "model") >= caps.modelRequests) refuse("model request cap");
     if (kind === "hackernews" && count((entry) => entry.kind === "hackernews") >= caps.hnRequests) refuse("Hacker News cap");
     if (kind === "github" && count((entry) => entry.kind === "github") >= caps.githubRequests) refuse("GitHub cap");
+    if (kind === "hn_profile" && count((entry) => entry.kind === "hn_profile") >= (caps.hnProfileRequests ?? 20)) refuse("Hacker News profile cap");
     if (kind === "exa" && count((entry) => entry.kind === "exa") >= (caps.exaRequests ?? 0)) refuse("Exa cap");
     // Only the priced tier: a plain search of at most 10 results, no page contents (exa.ai/pricing, read 2026-12-12).
     if (kind === "exa" && (Number(body.numResults ?? 10) > 10 || "contents" in body || !["auto", "fast", "neural", "keyword", undefined].includes(body.type as string | undefined))) refuse("Exa request outside the priced search tier");

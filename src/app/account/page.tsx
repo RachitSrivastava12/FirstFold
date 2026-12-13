@@ -1,18 +1,76 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { createClient } from "@supabase/supabase-js";
 import { Logo } from "@/components/brand/logo";
-import { AccountAccess } from "@/components/workspace/account-access";
-import { currentOwnerHash } from "@/lib/server/http";
-import { getSupabaseConfig } from "@/lib/server/env";
-import { entitlement } from "@/lib/server/product-store";
+import { DeleteAccount, SignOutButton } from "@/components/auth/account-actions";
+import { accountsEnabled, currentUser } from "@/lib/server/auth";
+import { requireAccountOwner, isSignedIn } from "@/lib/server/http";
+import { entitlement, FOUNDER_REFRESHES, listWorkspaces, workspaceLimit } from "@/lib/server/product-store";
 
-export default function AccountPage() { return <Suspense fallback={<p className="page-container py-12">Loading your workspaces…</p>}><AccountContent/></Suspense>; }
+export const metadata: Metadata = { title: "Account · FirstFold", robots: { index: false } };
 
-async function AccountContent() {
-  const owner = await currentOwnerHash();
-  const config = getSupabaseConfig();
-  const access = owner ? await entitlement(owner) : null;
-  const rows = owner && config ? (await createClient(config.url, config.secretKey, { auth: { persistSession: false } }).from("analyses").select("id,domain,created_at").eq("owner_hash", owner).order("created_at", { ascending: false }).limit(20)).data ?? [] : [];
-  return <div className="min-h-dvh bg-cream"><header className="border-b border-sand-deep bg-white p-5"><Link href="/"><Logo/></Link></header><main className="page-container max-w-3xl space-y-6 py-12"><div><p className="font-hand text-xl text-scribble">Your FirstFold</p><h1 className="font-display text-3xl font-bold">Access your workspaces</h1><p className="mt-2 text-sm text-muted">{access?.founderPass ? `Founder Pass active · ${access.credits} research credits remain.` : access?.freeResearchUsed ? "Explorer · free research run used." : "Explorer · one free research run available."}</p></div><AccountAccess/>{rows.length > 0 && <section className="rounded-xl border border-sand-deep bg-white p-5"><h2 className="font-display text-xl font-bold">Your analyses</h2><ul className="mt-3 space-y-2">{rows.map((row) => <li key={row.id}><Link className="text-sm font-semibold underline" href={`/analyse/${row.id}/overview`}>{row.domain} →</Link></li>)}</ul></section>}{!rows.length && <p className="text-sm text-muted">After verifying your email, linked analyses appear here. New here? <Link href="/#start" className="underline">Analyse a website</Link>.</p>}</main></div>;
+export default function AccountPage() {
+  return (
+    <div className="min-h-dvh bg-cream">
+      <header className="border-b border-sand-deep/70 bg-white">
+        <div className="page-container flex h-16 items-center justify-between gap-4">
+          <Link href="/" className="-m-1 rounded-lg p-1" aria-label="FirstFold home"><Logo /></Link>
+          <Link href="/workspaces" className="text-sm font-semibold underline decoration-sun decoration-2 underline-offset-4">Workspaces</Link>
+        </div>
+      </header>
+      <main id="main" className="page-container max-w-3xl py-10 sm:py-14">
+        <Suspense fallback={<p className="text-sm text-muted">Loading your account…</p>}>
+          <Account />
+        </Suspense>
+      </main>
+    </div>
+  );
+}
+
+async function Account() {
+  if (!(await isSignedIn())) redirect("/signin?next=/account");
+  const owner = await requireAccountOwner();
+  const user = accountsEnabled() ? await currentUser() : null;
+  const [access, workspaces] = await Promise.all([entitlement(owner), listWorkspaces(owner)]);
+  const limit = workspaceLimit(access.founderPass);
+  const used = workspaces.filter((item) => item.live).length;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <p className="font-hand text-xl text-scribble">Your FirstFold</p>
+        <h1 className="font-display text-3xl font-bold tracking-tight">Account</h1>
+        {user?.email && <p className="mt-1 text-sm text-muted">Signed in as {user.email}</p>}
+      </div>
+
+      <section className="rounded-2xl border border-sand-deep bg-white p-5 shadow-tile">
+        <h2 className="font-display text-xl font-bold">Plan</h2>
+        <dl className="mt-4 grid gap-4 sm:grid-cols-3">
+          <div><dt className="text-xs text-muted">Plan</dt><dd className="font-display text-lg font-bold">{access.founderPass ? "Founder Pass" : "Explorer"}</dd></div>
+          <div><dt className="text-xs text-muted">Workspaces</dt><dd className="font-display text-lg font-bold tabular-nums">{Math.min(used, limit)} of {limit}</dd></div>
+          <div><dt className="text-xs text-muted">Refreshes</dt><dd className="font-display text-lg font-bold tabular-nums">{access.founderPass ? `${access.refreshesRemaining} left` : "—"}</dd></div>
+        </dl>
+        <p className="mt-4 text-sm text-muted">
+          {access.founderPass
+            ? `Each workspace includes one research run. Refreshes come from one shared pool (Founder Pass adds ${FOUNDER_REFRESHES}), at most one per workspace every 24 hours.`
+            : "Explorer includes one workspace, one research run, three qualified prospects and three saved prospects."}
+        </p>
+        {access.legacyCreditsConverted > 0 && (
+          <p className="mt-2 text-sm">Your {access.legacyCreditsConverted} earlier research {access.legacyCreditsConverted === 1 ? "credit was" : "credits were"} converted one-for-one into refreshes, and are included above.</p>
+        )}
+      </section>
+
+      <section className="space-y-4 rounded-2xl border border-sand-deep bg-white p-5 shadow-tile">
+        <h2 className="font-display text-xl font-bold">Your data</h2>
+        <p className="text-sm text-muted">
+          See the <Link href="/privacy" className="underline underline-offset-2">Privacy Policy</Link> for what we store and why. Deleting your account removes your workspaces, research and tracker straight away.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          {accountsEnabled() && <SignOutButton />}
+        </div>
+        {accountsEnabled() && <DeleteAccount />}
+      </section>
+    </div>
+  );
 }

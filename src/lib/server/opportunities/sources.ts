@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ResearchTrack, SearchAngle, SourceProvider, SourceType } from "@/lib/intelligence/opportunities";
+import type { ProfileKind, ResearchTrack, SearchAngle, SourceProvider, SourceType } from "@/lib/intelligence/opportunities";
 import { registrableDomain } from "@/lib/server/extraction/discovery";
 
 /**
@@ -52,6 +52,8 @@ export type FoundSource = {
     siteName?: string;
     /** A contact route the site itself publishes, after reading. */
     contactRoute?: { kind: "contact_page" | "role_email"; value: string };
+    /** Profiles the prospect publishes: on their own site, their own platform page, or their own HN "about". */
+    profiles?: Array<{ kind: ProfileKind; url: string; via: "own_site" | "source_page" | "provider_api" }>;
   };
 };
 

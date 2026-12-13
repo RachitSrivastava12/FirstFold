@@ -3,6 +3,7 @@ import { normalizeForMatch } from "@/lib/server/intelligence/evidence";
 import { looksAddressedToAi } from "@/lib/server/research/candidates";
 import type { ProductBrief } from "@/lib/server/opportunities/brief";
 import { blockedReason, HIRING_THREAD, needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
+import { isPublishingPlatform } from "@/lib/server/opportunities/profiles";
 
 /**
  * Stage 1 of candidate screening: deterministic, from search metadata alone
@@ -92,6 +93,13 @@ function productNouns(strategy: ResearchStrategy): string[] {
   });
 }
 
+/** Products bought by individuals: prospects are people found through their own public writing. */
+export function individualBuyers(strategy: ResearchStrategy): boolean {
+  return strategy.archetype === "prosumer_tool" || strategy.archetype === "consumer_app";
+}
+
+const FIRST_PERSON = /\b(?:I|I'm|I've|my|me)\b/;
+
 /** Returns a rejection, or null if the candidate may proceed. */
 export function screenCandidate(source: FoundSource, context: ScreenContext): RejectedCandidate | null {
   const { brief, strategy, competitors } = context;
@@ -112,9 +120,12 @@ export function screenCandidate(source: FoundSource, context: ScreenContext): Re
     } catch {
       return rejection(source, "unsafe_url");
     }
-    if (MEDIA_HOST.test(domain) || DOCUMENT_PATH.test(path)) return rejection(source, "generic_article", "A video, publisher or document, not a person or company with the problem.");
+    // For individual buyers, a person's own post (on their site or a publishing platform) is the evidence.
+    const individuals = source.track === "customers" && individualBuyers(strategy);
+    const ownPost = individuals && (isPublishingPlatform(source.url) || !MEDIA_HOST.test(domain));
+    if ((MEDIA_HOST.test(domain) && !ownPost) || DOCUMENT_PATH.test(path)) return rejection(source, "generic_article", "A video, publisher or document, not a person or company with the problem.");
     if (source.track === "customers") {
-      if (LISTICLE_TITLE.test(title) || ARTICLE_PATH.test(path)) return rejection(source, "generic_article", "An article or guide, not a business describing its own work.");
+      if (LISTICLE_TITLE.test(title) || (ARTICLE_PATH.test(path) && !individuals)) return rejection(source, "generic_article", "An article or guide, not a business describing its own work.");
       if (CHANNEL_PAGE.test(meta)) return rejection(source, "channel_not_customer", "A page inviting submissions: a channel, not a buyer.");
       if (namesCategory(title, strategy)) return rejection(source, "competitor_marketing", "The page title names the product category: likely a vendor.");
     }
@@ -165,6 +176,7 @@ export function priority(source: FoundSource, context: ScreenContext): number {
   }
   if (source.track === "customers") {
     if (BUSINESS_MARKERS.test(meta)) score += 3;
+    if (individualBuyers(context.strategy) && FIRST_PERSON.test(meta)) score += 3;
     try {
       const path = new URL(source.url).pathname;
       if (path === "/" || /^\/(?:services?|solutions?|about|work|case-stud(?:y|ies)|what-we-do)\b/i.test(path)) score += 2;

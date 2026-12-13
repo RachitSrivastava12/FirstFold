@@ -7,6 +7,9 @@ import {
   type Competitor,
   type DemandSignal,
   type EvidenceItem,
+  type NamedPerson,
+  type ProfileKind,
+  type Prospect,
   type Opportunity,
   type OpportunityLabel,
   type RejectedCandidate,
@@ -22,6 +25,7 @@ import type { ProductBrief } from "@/lib/server/opportunities/brief";
 import type { RawAssessment } from "@/lib/server/opportunities/assess";
 import { ageInDays, CHANNEL_PAGE, rejection, sellsCategory } from "@/lib/server/opportunities/screen";
 import { needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
+import { platformAuthor } from "@/lib/server/opportunities/profiles";
 
 /**
  * Deterministic commercial qualification. The model proposes; these rules
@@ -184,6 +188,9 @@ function effectiveTrack(source: FoundSource, raw: RawAssessment): ResearchTrack 
       // Only a business's own website can show its workflow.
       if (!needsPageRead(source.provider)) return "insufficient_evidence";
       return source.track === "customers" || source.sourceType === "web_page" ? "customers" : "insufficient_evidence";
+    case "individual_fit":
+      // Their own page, or their own comment through the HN API.
+      return needsPageRead(source.provider) || source.provider === "hackernews" ? "customers" : "insufficient_evidence";
     case "person_with_need":
       return "demand";
     case "distribution_channel":
@@ -280,7 +287,10 @@ export function qualify(source: FoundSource, raw: RawAssessment | undefined, con
   if (where === "elsewhere") return reject(source, "misattributed", "The quoted words were written by someone else.");
   if (where === "missing") return reject(source, raw.quote.trim() ? "quote_not_found" : "insufficient_evidence", raw.quote.trim() ? clip(raw.quote, 200) : null);
   if (looksLikeArtifact(raw.quote)) return reject(source, "insufficient_evidence", "The quote is navigation or a fragment, not a statement.");
-  if (raw.resolved === "yes") return reject(source, "resolved");
+  // Interface labels stitched together with ellipses ("New message... Draft reply... Send reply") are not a statement.
+  if ((raw.quote.match(/\.\.\.|…/g) ?? []).length >= 2) return reject(source, "insufficient_evidence", "The quote joins separate fragments of the page, not one statement.");
+  // Solved only ends a request for help; a prospect already using some tool is still a prospect.
+  if (track === "demand" && raw.resolved === "yes") return reject(source, "resolved");
   // The author's own update says it's solved, whatever the model concluded.
   if (track === "demand" && SOLVED_UPDATE.test(source.body ?? "")) return reject(source, "resolved", "The author later marked it as solved.");
 
@@ -307,6 +317,7 @@ export function qualify(source: FoundSource, raw: RawAssessment | undefined, con
   const evidence: EvidenceItem[] = [evidenceItem(source, raw.quote, track === "customers" ? "workflow" : track === "demand" ? "need" : "audience", context.retrievedAt)];
   const common: Common = { source, raw, context, matched, compatibility, age, evidence };
   if (track === "demand") return qualifyDemand(common);
+  if (track === "customers" && raw.relation === "individual_fit") return qualifyIndividual(common);
   if (track === "customers") return qualifyCustomer(common);
   return qualifyChannel(common);
 }
@@ -431,6 +442,158 @@ function qualifyDemand({ source, raw, context, matched, compatibility, age, evid
       action: { kind: action.kind, summary: clip(guardClaims(raw.actionSummary).text || "Reply in the thread with a direct answer to their question.", 400), caution: action.caution },
       messageDraft: draft,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+      prospect: demandProspect(source, subject, raw, signal),
+    },
+  };
+}
+
+function demandProspect(source: FoundSource, subject: Opportunity["subject"], raw: RawAssessment, signal: DemandSignal): Prospect {
+  const asked = signal === "explicit_evaluation" || signal === "alternative_seeking" || signal === "competitor_dissatisfaction";
+  const profiles = profileLinks(source);
+  if (source.provider === "github" && source.meta.repository) {
+    profiles.unshift({ kind: "github", url: `https://github.com/${source.meta.repository.split("/")[0]}`, verifiedVia: "provider_api" });
+  }
+  return {
+    kind: subject.kind === "project" ? "organization" : "person",
+    name: subject.name,
+    description: describe(raw),
+    website: subject.kind === "person" ? platformAuthor(source.url)?.url ?? null : subject.url,
+    profiles: profiles.slice(0, 8),
+    people: [],
+    basis: asked ? "active_demand" : "inferred_fit",
+  };
+}
+
+/* ----------------------------------------------------------------------------
+ * Named prospects
+ * ------------------------------------------------------------------------- */
+
+function profileLinks(source: FoundSource): Prospect["profiles"] {
+  const seen = new Set<string>();
+  return (source.meta.profiles ?? [])
+    .filter((item) => {
+      if (seen.has(item.url)) return false;
+      seen.add(item.url);
+      return /^https?:\/\//.test(item.url);
+    })
+    .slice(0, 8)
+    .map((item) => ({ kind: item.kind, url: item.url, verifiedVia: item.via }));
+}
+
+/** People the organisation's own page names with a role. Each must appear, with the quote, in the page text. */
+export function verifiedPeople(raw: RawAssessment, source: FoundSource): NamedPerson[] {
+  const body = normalizeForMatch(source.body ?? "");
+  const out: NamedPerson[] = [];
+  for (const person of raw.people ?? []) {
+    const name = person.name.replace(/\s+/g, " ").trim();
+    // A real name: two or more capitalised words, not a role or a company.
+    if (!/^[\p{Lu}][\p{L}'’.-]+(?: [\p{Lu}][\p{L}'’.-]+){1,3}$/u.test(name)) continue;
+    if (!inAuthorText(person.quote, source) || !normalizeForMatch(person.quote).includes(normalizeForMatch(name)) || !body.includes(normalizeForMatch(name))) continue;
+    const role = person.role.trim() && normalizeForMatch(person.quote).includes(normalizeForMatch(person.role)) ? clip(person.role, 160) : null;
+    if (out.some((item) => normalizeForMatch(item.name) === normalizeForMatch(name))) continue;
+    out.push({ name: clip(name, 120), role, sourceUrl: source.url, quote: clip(person.quote, 300) });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+function describe(raw: RawAssessment): string | null {
+  const text = guardClaims(raw.entityDescription ?? "").text.trim();
+  return text && !FLATTERY.test(text) ? clip(text, 300) : null;
+}
+
+/** The author's own site, when they write on it; their platform page otherwise. */
+function personalSite(source: FoundSource): string | null {
+  const platform = platformAuthor(source.url);
+  if (platform) return platform.url;
+  if (!needsPageRead(source.provider) || !source.meta.pageDomain) return null;
+  return `https://${source.meta.pageDomain}/`;
+}
+
+/* ----------------------------------------------------------------------------
+ * Track A: named individuals (inferred fit)
+ * ------------------------------------------------------------------------- */
+
+const STRONG_INDIVIDUAL_ROUTES = new Set<ProfileKind>(["x", "linkedin", "github", "bluesky", "website", "substack", "youtube", "mastodon", "other"]);
+
+/** An author that says it is software (an AI agent or bot account), not a person. */
+export const AUTOMATED_AUTHOR = /\b(?:I am|I'm|is|am)\s+an?\s+(?:autonomous|automated|AI)\s+(?:trading\s+)?(?:agent|bot)\b|\ban?\s+(?:autonomous|automated)\s+(?:AI\s+)?agent\s+that\b|\bthis (?:account|blog|post) is (?:run|written|operated) by an? (?:AI|bot|agent)\b/i;
+/** The author sells the job the product does (an audit, an agency service): a competitor or partner, not a buyer. */
+const SELLS_SERVICE = /\b(?:book|hire me|offering|I offer|get your|claim your|free)\b[^.\n]{0,40}\b(?:audits?|consult(?:ation|ing)?|done[- ]for[- ]you|teardowns?)\b/i;
+
+function qualifyIndividual({ source, raw, context, matched, compatibility, evidence }: Common): Outcome {
+  if (AUTOMATED_AUTHOR.test(source.body ?? "")) return reject(source, "unverified_identity", "The author describes itself as an automated agent, not a person.");
+  const offered = (source.body ?? "").match(SELLS_SERVICE);
+  if (offered && context.strategy.workflows.some((workflow) => normalizeForMatch(offered[0]).split(" ").some((word) => word.length > 4 && normalizeForMatch(workflow).includes(word.slice(0, 5))))) {
+    return reject(source, "direct_competitor", `They offer this as a service: "${clip(offered[0], 120)}"`);
+  }
+  // Who: the name the page gives its author (or the HN account that wrote the comment).
+  let name: string | null = null;
+  if (source.provider === "hackernews") name = source.author;
+  else {
+    const candidate = (raw.personName ?? "").replace(/\s+/g, " ").trim();
+    const pageText = normalizeForMatch(`${source.title ?? ""} ${source.meta.siteName ?? ""} ${source.body ?? ""}`);
+    if (candidate.length >= 2 && candidate.length <= 120 && pageText.includes(normalizeForMatch(candidate))) name = candidate;
+  }
+  if (!name) return reject(source, "unverified_identity", "The page doesn't name its author.");
+  if (compatibility !== "direct" && matched.length === 0) return reject(source, "workflow_without_fit", "None of the product's capabilities addresses what they describe.");
+
+  const website = personalSite(source);
+  const profiles = profileLinks(source);
+  if (website && !profiles.some((item) => item.url.replace(/\/$/, "") === website.replace(/\/$/, ""))) {
+    profiles.unshift({ kind: platformAuthor(source.url)?.kind ?? "website", url: website, verifiedVia: platformAuthor(source.url) ? "source_page" : "own_site" });
+  }
+  const reachable = profiles.some((item) => STRONG_INDIVIDUAL_ROUTES.has(item.kind) && item.kind !== "hackernews") || source.meta.contactRoute;
+  const strong = compatibility === "direct" && Boolean(reachable);
+  const age = ageInDays(source.publishedAt, context.now);
+  const subject: Opportunity["subject"] = {
+    name: clip(name, 160),
+    kind: "person",
+    url: source.provider === "hackernews" ? `https://news.ycombinator.com/user?id=${encodeURIComponent(name)}` : website ?? source.url,
+    identity: source.provider === "hackernews" ? "handle" : "named_on_own_site",
+  };
+  const draft = reachable && matched.length
+    ? clip(`Hi ${name.split(" ")[0]}, I'm the founder of ${context.brief.name}. I read your post where you wrote "${clip(raw.quote, 140).replace(/[.!?]+$/, "")}". I built ${context.brief.name} for that: ${matched[0].text}. Would it be useful if I showed you how it works?`, 1_200)
+    : null;
+  return {
+    opportunity: {
+      id: source.key,
+      track: "customers",
+      label: strong ? "strong_fit" : "plausible_fit",
+      relationship: "customer",
+      rankingReasons: [
+        "Their own writing shows they do this workflow",
+        compatibility === "direct" ? "The product addresses that workflow directly" : "The product helps with part of the workflow",
+        source.provider === "hackernews" ? "Identified by their Hacker News account" : "Named as the author on their own page",
+        reachable ? "Publishes a public profile or contact route" : "No public profile found on their page",
+        ageLine(age),
+        "No buying intent shown: a fit, not demand",
+      ].slice(0, 7),
+      subject,
+      summary: clip(guardClaims(raw.problem).text || raw.problem || "See the quoted evidence.", 400),
+      evidence: evidence.slice(0, 4),
+      compatibility,
+      matchedCapabilities: matched.map((item) => clip(item.text, 300)),
+      fitExplanation: clip(`Their own writing describes this workflow. ${context.brief.name} lists ${matched.map((item) => item.text).join(", ") || "related capabilities"}. Whether they want another tool is unverified.`, 500),
+      limitations: raw.cannotSatisfy.trim() ? [clip(raw.cannotSatisfy, 300)] : [],
+      recency: recencyLabel(age),
+      ageDays: age,
+      demand: null,
+      account: null,
+      channel: null,
+      uncertainties: [
+        clip(raw.uncertainty || "Whether they'd pay for a tool for this.", 300),
+        "They haven't asked for this: a fit with your buyer, not demand.",
+        ...(age === null ? ["We couldn't tell when this was written."] : []),
+      ].slice(0, 4),
+      action: {
+        kind: "contact_person",
+        summary: reachable ? "Reach out through a profile they publish, referring to what they wrote." : "Follow their work and reply where they publish before reaching out.",
+        caution: "They haven't asked for a product. Write one short, personal message that refers to their post, disclose that you built the product, and don't follow up more than once.",
+      },
+      messageDraft: draft,
+      discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+      prospect: { kind: "person", name: clip(name, 160), description: describe(raw), website, profiles: profiles.slice(0, 8), people: [], basis: "inferred_fit" },
     },
   };
 }
@@ -467,13 +630,16 @@ function qualifyCustomer({ source, raw, context, matched, compatibility, evidenc
   const vendorInPlace = existingSolution !== null && !selfRun;
   const strong = compatibility === "direct" && subject.identity === "named_on_own_site" && contactRoute !== null && !vendorInPlace;
   const label: OpportunityLabel = strong ? "strong_fit" : "plausible_fit";
+  const hiring = raw.hiringForWorkflow === "yes";
+  const people = verifiedPeople(raw, source);
   const reasons = [
-    "Their own site shows the workflow",
+    hiring ? "Hiring for this workflow (their own job listing)" : "Their own site shows the workflow",
     compatibility === "direct" ? "The product addresses that workflow directly" : "The product helps with part of the workflow",
     ...(switching ? [`Uses ${switching.name} today (named on their site)`] : existingSolution ? [`Uses ${existingSolution} today (named on their site)`] : []),
     ...(vendorInPlace ? ["Capped: they already buy a tool for this, so it's a switching sale"] : selfRun ? ["They run this themselves today"] : []),
     subject.identity === "named_on_own_site" ? "Identity confirmed on their own site" : "Identified by domain only",
     contactRoute ? "Publishes a contact route" : "No published contact route found",
+    ...(people.length ? [`Names ${people.length === 1 ? "a decision-maker" : "decision-makers"} on its own site`] : []),
     "No buying intent shown: a fit, not demand",
   ];
   const friction = raw.adoptionFriction.trim() ? clip(guardClaims(raw.adoptionFriction).text, 300) : null;
@@ -525,6 +691,15 @@ function qualifyCustomer({ source, raw, context, matched, compatibility, evidenc
       },
       messageDraft: draft,
       discoveredVia: { provider: source.provider, track: source.track, angle: source.angle, query: clip(source.query, 300) },
+      prospect: {
+        kind: "organization",
+        name: subject.name,
+        description: describe(raw),
+        website: subject.url,
+        profiles: profileLinks(source),
+        people,
+        basis: "inferred_fit",
+      },
     },
   };
 }

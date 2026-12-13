@@ -23,6 +23,7 @@ import {
   type ResearchUsage,
   type SourceProvider,
   SOURCE_PROVIDERS,
+  PROFILE_KINDS,
 } from "@/lib/intelligence/opportunities";
 import type { ResearchStep } from "@/lib/intelligence/prospects";
 import { AppError, toAppError } from "@/lib/server/app-error";
@@ -37,9 +38,10 @@ import { canSpend, capFor, emptyUsage, estimateUsd, getPrices, recordSpend, rese
 import { homepageUrl, parseFounderCompetitor, verifyCompetitor, type CompetitorPage } from "@/lib/server/opportunities/competitors";
 import { competitorProfileMessages, competitorProfilesSchema, evidenceRefs, pricingLink, synthesisMessages, synthesisSchema, verifyProfile, verifySynthesis, type CompetitorPages } from "@/lib/server/opportunities/market";
 import { planMessages, researchPlanSchema, validatePlan, webTimeFilter } from "@/lib/server/opportunities/plan";
-import { checkGithubRepo, searchExa, searchGithubIssues, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
+import { checkGithubRepo, fetchHnAbout, PUBLISHING_DOMAINS, searchExa, searchGithubIssues, searchHackerNews, searchWebSources, type ProviderSearch } from "@/lib/server/opportunities/providers";
 import { findContactRoute, qualify, rankOpportunities } from "@/lib/server/opportunities/qualify";
-import { priority, screenCandidate, type ScreenContext } from "@/lib/server/opportunities/screen";
+import { individualBuyers, priority, screenCandidate, type ScreenContext } from "@/lib/server/opportunities/screen";
+import { isPublishingPlatform, ownerKey, profilesFromHnAbout, profilesFromPage } from "@/lib/server/opportunities/profiles";
 import { dedupeSources, needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
 import { buildStrategy, sourcePolicy, strategyMessages, strategyProposalSchema, trackQuotas, type SourcePolicy } from "@/lib/server/opportunities/strategy";
 import { TRIAGE_BATCH, TRIAGE_REJECTION, triageMessages, triageSchema } from "@/lib/server/opportunities/triage";
@@ -138,6 +140,8 @@ const foundSourceSchema = z.object({
     opaque: z.boolean().optional(),
     siteName: z.string().optional(),
     contactRoute: z.object({ kind: z.enum(["contact_page", "role_email"]), value: z.string() }).optional(),
+    /** Profile links the prospect publishes (own site, own platform page, or own HN "about"). */
+    profiles: z.array(z.object({ kind: z.enum(PROFILE_KINDS), url: z.string(), via: z.enum(["own_site", "source_page", "provider_api"]) })).optional(),
   }),
 });
 
@@ -149,6 +153,8 @@ const stateSchema = z.object({
   strategyVersion: z.number().int().optional(),
   /** Assessment finished; the market synthesis is next. */
   assessDone: z.boolean().optional(),
+  /** Hacker News profiles looked up for people who qualified. */
+  peopleEnriched: z.boolean().optional(),
   readPhase: z.enum(["triage", "read"]).optional(),
   startedAtMs: z.number().optional(),
   brief: z.any().optional(),
@@ -357,6 +363,10 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
         state.assessDone = true;
         // The synthesis gets its own request when this one is nearly out of time.
         if (timeLeft(deps) < ASSESS_RESERVE_MS) return { step: "assess" };
+      }
+      if (!state.peopleEnriched) {
+        if (!(await enrichPeople(deps, context, state))) return { step: "assess" };
+        state.peopleEnriched = true;
       }
       const research = finalise(deps, context, state);
       research.market = await marketStep(deps, context, state, research);
@@ -654,6 +664,7 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
   state.found ??= [];
   const pending = (state.plan ?? []).filter((item) => !state.searched![queryKey(item)]);
   const excludeDomains = [context.brief.domain, ...(state.competitors ?? []).flatMap((item) => (item.domain ? [item.domain] : []))];
+  const individuals = individualBuyers(state.strategy!);
 
   const run = async (item: PlannedQuery) => {
     if (timeLeft(deps) < RESERVE_MS) return;
@@ -670,7 +681,7 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
       return;
     }
     const search: ProviderSearch = { query: item.query, track: item.track, angle: item.angle, segment: item.segment, limit, sinceEpochSeconds: since, timeoutMs: SEARCH_TIMEOUT_MS };
-    const attempt = async () => {
+    const attempt = async (timeFilter: string | undefined = tbs) => {
       // Reserved before the request: failures and retries use budget too.
       if (!(await reserve(deps, context, state, spend))) throw new AppError("budget_exceeded", `${item.provider} request limit reached`);
       return item.provider === "hackernews"
@@ -678,8 +689,13 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
         : item.provider === "github"
           ? searchGithubIssues(search, { fetch: deps.fetch })
           : item.provider === "exa"
-            ? searchExa({ ...search, excludeDomains, category: item.track === "customers" ? "company" : undefined }, { fetch: deps.fetch, apiKey: deps.exaApiKey })
-            : searchWebSources({ ...search, tbs, excludeDomains }, { searchWeb: deps.searchWeb });
+            ? searchExa(
+                individuals && item.track === "customers"
+                  ? { ...search, excludeDomains, includeDomains: PUBLISHING_DOMAINS }
+                  : { ...search, excludeDomains, category: item.track === "customers" ? "company" : undefined },
+                { fetch: deps.fetch, apiKey: deps.exaApiKey },
+              )
+            : searchWebSources({ ...search, tbs: timeFilter, excludeDomains }, { searchWeb: deps.searchWeb });
     };
     try {
       let results: FoundSource[];
@@ -690,6 +706,15 @@ async function searchStep(deps: OpportunityDeps, context: Context, state: Opport
         if (appError.code !== "provider_busy") throw appError;
         await sleep(Math.min((appError.retryAfterSeconds ?? 5) * 1000, MAX_BACKOFF_MS));
         results = await attempt();
+      }
+      // Web search sometimes returns a whole page of encoded redirect links that
+      // can't be verified, mostly when a time filter is set. Ask once more without
+      // it (a second, budgeted search); staleness is still judged from each page's own date.
+      const opaque = results.filter((source) => source.meta.opaque).length;
+      if (item.provider === "firecrawl_web" && results.length > 0 && opaque * 2 >= results.length && timeLeft(deps) > RESERVE_MS * 2) {
+        providerStat(state, item.provider, { requests: 1, results: results.length });
+        const again = await attempt(undefined).catch(() => null);
+        if (again && again.filter((source) => source.meta.opaque).length < opaque) results = again;
       }
       providerStat(state, item.provider, { requests: 1, results: results.length });
       const trimmed = results.map((source) => ({ ...source, body: source.body ? source.body.slice(0, STORED_BODY_CHARS) : null }));
@@ -755,8 +780,10 @@ function screenAll(deps: OpportunityDeps, context: Context, state: OpportunitySt
   const companies = new Set<string>();
   const kept = survivors.filter(({ source }) => {
     if (source.track !== "customers" || !needsPageRead(source.provider) || !source.meta.pageDomain) return true;
-    if (!companies.has(source.meta.pageDomain)) {
-      companies.add(source.meta.pageDomain);
+    // Two writers on one publishing platform are two people; one company's pages are one prospect.
+    const owner = ownerKey(source.url) ?? source.meta.pageDomain;
+    if (!companies.has(owner)) {
+      companies.add(owner);
       return true;
     }
     addRejected(state, reject(source, "duplicate", "Same company as another candidate (same website)."));
@@ -889,6 +916,8 @@ async function readStep(deps: OpportunityDeps, context: Context, state: Opportun
       if (page.siteName) source.meta.siteName = page.siteName.slice(0, 120);
       const route = findContactRoute({ url: page.url, links: page.links, content: page.content }, finalDomain);
       if (route) source.meta.contactRoute = route;
+      const profiles = profilesFromPage(page.url, page.links);
+      if (profiles.length) source.meta.profiles = profiles.map((item) => ({ ...item, via: isPublishingPlatform(page.url) ? "source_page" as const : "own_site" as const }));
       state.reads![source.key] = "ok";
     } catch (error) {
       const appError = toAppError(error);
@@ -1030,6 +1059,50 @@ async function assessStep(deps: OpportunityDeps, context: Context, state: Opport
   return true;
 }
 
+/* ---------------------------------- people -------------------------------- */
+
+const HN_PROFILE_LOOKUPS = 20;
+const PEOPLE_RELATIONS = new Set(["person_with_need", "individual_fit"]);
+
+/**
+ * For Hacker News authors who may qualify, reads the links they published in
+ * their own profile "about" (official API, free). Never fails the run.
+ * Returns false when the step should continue in another request.
+ */
+async function enrichPeople(deps: OpportunityDeps, context: Context, state: OpportunityState): Promise<boolean> {
+  const targets = (state.found ?? []).filter((source) => {
+    const raw = state.assessments?.[source.key] as RawAssessment | undefined;
+    return source.provider === "hackernews" && source.author && !source.meta.profiles && raw && typeof raw === "object" && "relation" in raw && PEOPLE_RELATIONS.has(raw.relation);
+  });
+  const users = [...new Set(targets.map((source) => source.author!))].slice(0, HN_PROFILE_LOOKUPS);
+  const found = new Map<string, Array<{ kind: (typeof PROFILE_KINDS)[number]; url: string }>>();
+  for (let index = 0; index < users.length; index += 4) {
+    if (timeLeft(deps) < RESERVE_MS) return false;
+    await Promise.all(users.slice(index, index + 4).map(async (user) => {
+      const cacheKey = `opp:hnuser:v1:${user.toLowerCase()}`;
+      const cached = z.array(z.object({ kind: z.enum(PROFILE_KINDS), url: z.string() })).safeParse(await deps.store.getCached(cacheKey));
+      if (cached.success) {
+        state.usage!.cacheHits += 1;
+        found.set(user, cached.data);
+        return;
+      }
+      try {
+        const profiles = profilesFromHnAbout(await fetchHnAbout(user, { fetch: deps.fetch }));
+        found.set(user, profiles);
+        await deps.store.putCached(cacheKey, profiles, getResearchLimits().cacheTtlSeconds);
+      } catch {
+        found.set(user, []);
+      }
+    }));
+  }
+  for (const source of targets) {
+    const own = { kind: "hackernews" as const, url: `https://news.ycombinator.com/user?id=${encodeURIComponent(source.author!)}`, via: "provider_api" as const };
+    source.meta.profiles = [own, ...(found.get(source.author!) ?? []).map((item) => ({ ...item, via: "provider_api" as const }))].slice(0, 6);
+  }
+  void context;
+  return true;
+}
+
 /* ---------------------------------- finalise ------------------------------ */
 
 function finalise(deps: OpportunityDeps, context: Context, state: OpportunityState): OpportunityResearch {
@@ -1065,13 +1138,13 @@ function finalise(deps: OpportunityDeps, context: Context, state: OpportunitySta
   const tracksPlanned = new Set((state.plan ?? []).map((item) => item.track));
   for (const track of RESEARCH_TRACKS) {
     if (tracksPlanned.has(track) && !ranked.some((item) => item.track === track)) {
-      addLimitation(state, `No ${track === "customers" ? "potential customer" : track === "demand" ? "active demand" : "distribution"} result met the evidence bar. That is a finding, not an error.`);
+      addLimitation(state, `No ${track === "customers" ? "named prospect" : track === "demand" ? "active demand" : "distribution"} result met the evidence bar. That is a finding, not an error.`);
     }
   }
   if (ranked.some((item) => item.track === "demand") && !ranked.some((item) => item.demand?.buyingIntent === "stated")) {
     addLimitation(state, "No one in these sources said they would pay. Demand signals are not purchase intent.");
   }
-  if (ranked.some((item) => item.track === "customers")) addLimitation(state, "Potential customers show a relevant workflow, not demand: none of them asked for this product.");
+  if (ranked.some((item) => item.track === "customers")) addLimitation(state, "Named prospects show a relevant workflow, not demand: none of them asked for this product.");
 
   const counts = (state.rejectionCounts ?? {}) as Partial<Record<RejectionReason, number>>;
   const searched = Object.entries(state.searched ?? {});

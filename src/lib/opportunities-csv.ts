@@ -3,18 +3,24 @@ import { LABEL_TEXT, REJECTION_LABELS, TRACK_LABELS, type Opportunity, type Reje
 
 /**
  * CSV exports of research results. Only public facts and our labels: no
- * source bodies. The only contact detail is a route the organisation itself
- * publishes on its own site (a contact page or a role mailbox).
+ * source bodies. Contact details are limited to a route the organisation
+ * publishes on its own site and profile links the prospect publishes
+ * themselves.
  */
 
 export function opportunitiesCsv(items: Opportunity[]): string {
   return toCsv([
-    ["Track", "Label", "Who", "Kind", "Relationship", "Summary", "Quote", "Source URL", "Author", "Published", "Fit", "Matched capabilities", "Demand signal", "Buying intent", "Published contact route", "Recommended action", "Uncertainty"],
+    ["Track", "Label", "Who", "Kind", "Basis", "What they do", "Website", "Profiles", "People named on their site", "Relationship", "Summary", "Quote", "Source URL", "Author", "Published", "Fit", "Matched capabilities", "Demand signal", "Buying intent", "Published contact route", "Recommended action", "Uncertainty"],
     ...items.map((item) => [
       TRACK_LABELS[item.track],
       LABEL_TEXT[item.label],
       item.subject.name,
       item.subject.kind,
+      item.prospect ? (item.prospect.basis === "active_demand" ? "asked in their own words" : "fits the buyer (no request)") : "",
+      item.prospect?.description ?? "",
+      item.prospect?.website ?? "",
+      (item.prospect?.profiles ?? []).map((profile) => profile.url).join(" "),
+      (item.prospect?.people ?? []).map((person) => (person.role ? `${person.name} (${person.role})` : person.name)).join("; "),
       item.relationship,
       item.summary,
       item.evidence[0].excerpt,
