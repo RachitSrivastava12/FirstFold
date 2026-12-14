@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import { OpportunityExperience } from "@/components/workspace/opportunities/opportunity-experience";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
@@ -5,6 +6,8 @@ import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { requireWorkspace } from "@/lib/server/workspace";
 import { loadResearchContext } from "@/lib/server/workspace-research";
 import { SignInPrompt } from "@/components/auth/sign-in-prompt";
+
+export const metadata: Metadata = { title: "Opportunities" };
 
 export default function Page({ params, searchParams }: PageProps<"/analyse/[id]/opportunities">) {
   return <Suspense fallback={<WorkspacePageSkeleton />}><Content params={params} searchParams={searchParams} /></Suspense>;

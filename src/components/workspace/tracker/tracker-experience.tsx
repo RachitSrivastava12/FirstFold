@@ -67,14 +67,10 @@ export function TrackerExperience({ analysisId, opportunities, paid, initialEntr
 
   return (
     <div className="workspace-container space-y-6 py-7 sm:py-9">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-sand-deep pb-5">
-        <div className="max-w-2xl">
-          <p className="font-mono text-xs tracking-wider text-scribble uppercase">Tracker</p>
-          <h2 className="mt-2 font-display text-3xl font-bold tracking-tight">Keep the good leads moving</h2>
-          <p className="mt-2 text-sm text-muted">Your short list, with evidence, notes and drafts. FirstFold never sends messages for you.</p>
-        </div>
-        {!paid && <p className="text-xs text-muted tabular-nums">Explorer: {Math.min(usedSlots, FREE_TRACKED)} of {FREE_TRACKED} saves used</p>}
-      </header>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-muted">
+        <p>Your short list, with evidence, notes and drafts. FirstFold never sends messages for you.</p>
+        {!paid && <p className="text-xs tabular-nums">Explorer: {Math.min(usedSlots, FREE_TRACKED)} of {FREE_TRACKED} saves used</p>}
+      </div>
 
       {active.length > 0 && (
         <ol className="flex flex-wrap gap-2 text-xs" aria-label="Pipeline">

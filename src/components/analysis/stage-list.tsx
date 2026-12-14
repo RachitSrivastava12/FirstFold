@@ -9,7 +9,7 @@ import type { StageView } from "@/lib/analysis/types";
 import { cn } from "@/lib/utils";
 
 /**
- * The six stages and their real backend status. Times come from the server's
+ * The stages this screen runs and their real backend status. Times come from the server's
  * stage timestamps; nothing here advances on a timer.
  */
 
@@ -17,12 +17,18 @@ function seconds(from: string, to: number): number {
   return Math.max(0, Math.round((to - new Date(from).getTime()) / 1000));
 }
 
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
+/** The current time, ticking while `active`. Null until mounted, so server and client render the same markup. */
+function useNow(active: boolean): number | null {
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    if (!active) return () => clearTimeout(first);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [active]);
   return now;
 }
@@ -39,14 +45,22 @@ export function StageList({ stages }: { stages: StageView[] }) {
   const anyRunning = stages.some((stage) => stage.status === "running");
   const now = useNow(anyRunning);
 
+  // Customer and market research is a separate step the founder starts in the workspace,
+  // so only the stages this screen actually runs are listed.
+  const shown = STAGES.filter((definition) => {
+    const stage = stages.find((item) => item.id === definition.id);
+    return stage && stage.status !== "unavailable";
+  });
+
   return (
+    <>
     <ol aria-label="Analysis progress" className="relative flex flex-col">
-      {STAGES.map((definition, index) => {
+      {shown.map((definition, index) => {
         const stage = stages.find((item) => item.id === definition.id);
         if (!stage) return null;
-        const isLast = index === STAGES.length - 1;
+        const isLast = index === shown.length - 1;
         let timing: string | null = null;
-        if (stage.status === "running" && stage.startedAt) timing = `${seconds(stage.startedAt, now)}s`;
+        if (stage.status === "running" && stage.startedAt && now !== null) timing = `${seconds(stage.startedAt, now)}s`;
         if (stage.status === "completed" && stage.startedAt && stage.completedAt) {
           timing = `${seconds(stage.startedAt, new Date(stage.completedAt).getTime())}s`;
         }
@@ -100,6 +114,10 @@ export function StageList({ stages }: { stages: StageView[] }) {
         );
       })}
     </ol>
+    <p className="mt-4 border-t border-dashed border-sand-deep pt-3 text-sm text-muted">
+      <strong className="font-semibold text-ink">Next, in your workspace:</strong> start customer research to find named prospects, competitors and pricing, each checked against its source.
+    </p>
+    </>
   );
 }
 

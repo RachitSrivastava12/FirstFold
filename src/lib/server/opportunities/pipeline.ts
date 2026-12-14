@@ -347,8 +347,15 @@ export async function advanceOpportunityResearch(deps: OpportunityDeps, analysis
       // Paid requests need the persistent spend ledger; without it, refuse rather than spend unguarded.
       if (!run.runId) throw new AppError("config_missing", "Research spend ledger missing: apply supabase/migrations/20261216000000_research_spend_ledger.sql");
       const context: Context = { analysisId, brief: state.brief as ProductBrief, runKey: run.runId, checkpoint: () => checkpoint(state) };
-      const next = await runStep(deps, context, step, state);
-      return { step: next.step, state, result: next.result, resultVersion: OPPORTUNITY_SCHEMA_VERSION };
+      try {
+        const next = await runStep(deps, context, step, state);
+        return { step: next.step, state, result: next.result, resultVersion: OPPORTUNITY_SCHEMA_VERSION };
+      } catch (error) {
+        // A late failure that would end the run must not throw away what was already verified.
+        const partial = await finishPartially(deps, context, state, toAppError(error), run.stepAttempts >= MAX_STEP_ATTEMPTS);
+        if (!partial) throw error;
+        return { step: "done", state, result: partial, resultVersion: OPPORTUNITY_SCHEMA_VERSION };
+      }
     },
   });
 }
@@ -368,6 +375,33 @@ export async function runOpportunityResearchToCompletion(
     if (!run || run.status === "completed" || run.status === "failed") return run;
   }
   return run;
+}
+
+/**
+ * When a step fails for good (the run's spend budget is used up, or its last
+ * retry failed) after some sources were already assessed, the run finishes
+ * with what was verified and says so, instead of failing and discarding it.
+ * Returns null when there is nothing verified to keep: the run then fails as
+ * before (and the founder's research allowance is returned by the driver).
+ */
+async function finishPartially(deps: OpportunityDeps, context: Context, state: OpportunityState, error: AppError, lastAttempt: boolean): Promise<OpportunityResearch | null> {
+  const fatal = error.code === "budget_exceeded" || !error.retryable || lastAttempt;
+  const verified = Object.values(state.assessments ?? {}).some((raw) => Boolean(raw) && typeof raw === "object" && !("missing" in raw) && !("skipped" in raw));
+  if (!fatal || error.code === "config_missing" || !state.strategy || !verified) return null;
+  addLimitation(state, error.code === "budget_exceeded"
+    ? "This run reached its research budget before every step finished. The results below are everything verified up to that point."
+    : "A research step failed before the run finished. The results below are everything verified up to that point.");
+  try {
+    const { research, pain } = finalise(deps, context, state);
+    // The synthesis never fails the run; with no budget left it records its own limitation.
+    research.market = await marketStep(deps, context, state, research, pain);
+    research.usage = { ...(state.usage as ResearchUsage) };
+    research.completeness = "partial";
+    return opportunityResearchSchema.parse(research);
+  } catch (finaliseError) {
+    deps.log?.("partial finalise failed", { analysisId: context.analysisId, code: toAppError(finaliseError).code });
+    return null;
+  }
 }
 
 /* ----------------------------------------------------------------------------
@@ -727,7 +761,7 @@ async function marketStep(deps: OpportunityDeps, context: Context, state: Opport
     return verifySynthesis(raw, input, refs, others);
   } catch (error) {
     deps.log?.("market synthesis skipped", { code: toAppError(error).code });
-    return { painPoints: [], gaps: [], experiments: [], limitations: ["Market synthesis couldn't run in this research; findings below are unaffected."] };
+    return { painPoints: [], gaps: [], experiments: [], limitations: ["Market synthesis couldn't run in this research. Competitors and opportunities from the same run are unaffected."] };
   }
 }
 
@@ -1698,7 +1732,7 @@ export function toOpportunityView(run: ResearchRun): OpportunityView {
     },
     working: Boolean(run.leaseExpiresAt && Date.parse(run.leaseExpiresAt) > Date.now()),
     error: run.error
-      ? { code: run.error.code, title: ERROR_CATALOG[run.error.code]?.title ?? "Research didn't finish", message: run.error.message, retryable: run.error.retryable }
+      ? { code: run.error.code, title: run.error.code === "budget_exceeded" ? "Research reached its spending limit" : (ERROR_CATALOG[run.error.code]?.title ?? "Research didn't finish"), message: run.error.message, retryable: run.error.retryable }
       : outdated
         ? { code: "invalid_output", title: "Research needs a re-run", message: "This research was produced by an earlier version of FirstFold. Run it again to see customers, demand and channels.", retryable: true }
         : run.status === "completed" && !result?.success

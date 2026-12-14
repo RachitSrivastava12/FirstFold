@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ArrowUpRight, Compass, Globe2, Loader2, Users } from "lucide-react";
@@ -11,8 +12,10 @@ import { loadResearchContext } from "@/lib/server/workspace-research";
 import { PHASE_LABELS } from "@/lib/server/opportunities/pipeline";
 import { strategyBuyerModel, type Opportunity, type OpportunityResearch } from "@/lib/intelligence/opportunities";
 import { CATEGORY_LABELS, countBy, nextStep } from "@/lib/workspace/opportunity-categories";
-import { formatDate } from "@/lib/workspace/format";
 import { researchAllowance } from "@/lib/workspace/allowance";
+import { lowerFirst } from "@/lib/utils";
+
+export const metadata: Metadata = { title: "Overview" };
 
 export default function Page({ params, searchParams }: PageProps<"/analyse/[id]/overview">) {
   return <Suspense fallback={<WorkspacePageSkeleton />}><Content params={params} searchParams={searchParams} /></Suspense>;
@@ -72,8 +75,8 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
       : `${asking.length} ${asking.length === 1 ? "person is" : "people are"} asking about a problem ${name} solves.`;
     move = {
       eyebrow: "Your next customer move",
-      title: primary?.title ?? (asking.length ? "Answer the people already asking" : segment ? `Start conversations with ${segment.charAt(0).toLowerCase()}${segment.slice(1)}` : `Start conversations with your ${prospects.length} best-fit prospects`),
-      body: `${countLine} ${primary?.why ?? `Start with ${lead.subject.name}: ${nextStep(lead).charAt(0).toLowerCase()}${nextStep(lead).slice(1)}`}`,
+      title: primary?.title ?? (asking.length ? "Answer the people already asking" : segment ? `Start conversations with ${lowerFirst(segment)}` : `Start conversations with your ${prospects.length} best-fit prospects`),
+      body: `${countLine} ${primary?.why ?? `Start with ${lead.subject.name}: ${lowerFirst(nextStep(lead))}`}`,
       href: `${base}/opportunities`,
       cta: prospects.length ? `Review ${prospects.length + asking.length} leads` : "Review who’s asking",
       basis: "research",
@@ -102,18 +105,14 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
 
   return (
     <>
-      <WorkspaceHeader slug="overview" websiteUrl={snapshot.normalizedUrl} domain={snapshot.domain} />
+      <WorkspaceHeader
+        slug="overview"
+        websiteUrl={snapshot.normalizedUrl}
+        domain={snapshot.domain}
+        meta={<span className="rounded-full bg-sun-soft px-3 py-1.5 text-xs font-bold text-ink">{!signedIn ? "Not signed in" : access.founderPass ? `Founder Pass · ${creditLabel}` : `Explorer · ${creditLabel}`}</span>}
+      />
       <div className="workspace-container space-y-7 py-7 sm:py-9">
         {signedIn && checkout === "return" && (returnedPayment || !access.founderPass) && <PaymentStatus analysisId={snapshot.id} paymentId={returnedPayment} />}
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-sand-deep pb-5">
-          <div>
-            <p className="font-mono text-xs tracking-[0.12em] text-scribble uppercase">Workspace</p>
-            <h2 className="mt-1 font-display text-3xl font-bold tracking-tight sm:text-4xl">{name}</h2>
-            <p className="mt-1 text-sm text-muted">{snapshot.domain} · analysed {formatDate(snapshot.createdAt) ?? "date unavailable"}</p>
-          </div>
-          <span className="rounded-full bg-sun-soft px-3 py-1.5 text-xs font-bold">{!signedIn ? "Not signed in" : access.founderPass ? `Founder Pass · ${creditLabel}` : `Explorer · ${creditLabel}`}</span>
-        </header>
-
         <section className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(16rem,1fr)]">
           <div className="border-l-4 border-sun bg-ink p-6 text-cream sm:p-8">
             <p className="flex items-center gap-2 font-hand text-xl text-sun">{running && move.basis === "none" && <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}{move.eyebrow}</p>
@@ -128,6 +127,14 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
                 <p className="font-mono text-xs tracking-wider text-scribble uppercase">Who buys · from research</p>
                 <p className="mt-3 font-display text-xl font-bold">{strategyBuyerModel(result.strategy)}</p>
                 <p className="mt-2 line-clamp-4 text-sm leading-relaxed text-muted">Buyer: {result.strategy.buyer}.{result.strategy.workflows[0] ? ` Main workflow: ${result.strategy.workflows[0]}.` : ""}</p>
+                {result.strategy.segments.length > 0 && (
+                  <div className="mt-4 border-t border-sand-deep pt-3">
+                    <p className="font-mono text-xs tracking-wider text-scribble uppercase">Segments researched</p>
+                    <ul className="mt-2 space-y-1 text-sm">
+                      {result.strategy.segments.slice(0, 3).map((item) => <li key={item.id} className="flex gap-2"><span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-sun" />{item.name}</li>)}
+                    </ul>
+                  </div>
+                )}
               </>
             ) : (
               <dl className="space-y-4 text-sm">
@@ -197,7 +204,7 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sand-deep bg-sun-soft/60 p-5">
             <p className="max-w-xl text-sm">
               <strong>Your research found more than Explorer shows:</strong>{" "}
-              {[restricted.opportunities > 0 && `${restricted.opportunities} more opportunities`, restricted.competitorDetails && "competitor pricing and capabilities", restricted.gaps > 0 && `${restricted.gaps} market gaps`].filter(Boolean).join(", ")}.
+              {[restricted.opportunities > 0 && `${restricted.opportunities} more opportunities`, restricted.competitorDetails && "competitor pricing and capabilities", restricted.gaps > 0 && `${restricted.gaps} market ${restricted.gaps === 1 ? "gap" : "gaps"}`].filter(Boolean).join(", ")}.
             </p>
             <UpgradeButton analysisId={snapshot.id} label="Founder Pass · $19 once" />
           </div>

@@ -550,3 +550,13 @@ describe("repository quality", () => {
   });
 });
 
+
+describe("capabilities quoted inside a sentence", () => {
+  it("lower-cases an ordinary capability but keeps acronyms and brand casing", async () => {
+    const { lowerFirst: midSentence } = await import("@/lib/utils");
+    expect(midSentence("Granular click analytics including referrer data")).toBe("granular click analytics including referrer data");
+    expect(midSentence("API access")).toBe("API access");
+    expect(midSentence("QR code generation")).toBe("QR code generation");
+    expect(midSentence("iOS app")).toBe("iOS app");
+  });
+});

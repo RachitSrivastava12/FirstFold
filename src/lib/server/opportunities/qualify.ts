@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { lowerFirst } from "@/lib/utils";
 import {
   LABEL_ORDER,
   STRONG_DEMAND_SIGNALS,
@@ -938,7 +939,7 @@ function qualifyCustomer({ source, raw, context, matched, fit, compatibility, ev
       evidence: evidence.slice(0, 4),
       compatibility,
       matchedCapabilities: matched.map((item) => clip(item.text, 300)),
-      fitExplanation: clip(`${guardClaims(raw.fitBridge ?? "").text || "Their site describes this workflow."} ${context.brief.name} lists ${matched.map((item) => item.text).join(", ")} as relevant capabilities. Whether the team needs another tool is unverified.`, 500),
+      fitExplanation: clip(`${guardClaims(raw.fitBridge ?? "").text || "Their site describes this workflow."} ${context.brief.name} lists ${matched.map((item) => lowerFirst(item.text)).join(", ")} as relevant capabilities. Whether the team needs another tool is unverified.`, 500),
       limitations: raw.cannotSatisfy.trim() ? [clip(raw.cannotSatisfy, 300)] : [],
       recency: "unknown",
       ageDays: null,

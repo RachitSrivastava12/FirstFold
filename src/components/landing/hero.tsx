@@ -70,7 +70,7 @@ export function Hero() {
           className="reveal mt-7 max-w-xl text-lg leading-relaxed text-muted text-pretty sm:text-xl"
           style={delay(320)}
         >
-          Turn your website into a clear customer plan: see who might need your product, why, and what to do next.
+          Paste your website. FirstFold turns it into an evidence-backed customer plan: real companies and people who fit, the source behind each one, and your next move.
         </p>
 
         <div id={START_ANCHOR} className="reveal relative mt-10 w-full max-w-[34rem]" style={delay(420)}>

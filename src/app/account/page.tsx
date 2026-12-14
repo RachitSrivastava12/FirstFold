@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { Logo } from "@/components/brand/logo";
 import { DeleteAccount, SignOutButton } from "@/components/auth/account-actions";
+import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { accountsEnabled, currentUser } from "@/lib/server/auth";
 import { requireAccountOwner, isSignedIn } from "@/lib/server/http";
 import { entitlement, FOUNDER_REFRESHES, listWorkspaces, workspaceLimit } from "@/lib/server/product-store";
@@ -35,6 +36,8 @@ async function Account() {
   const [access, workspaces] = await Promise.all([entitlement(owner), listWorkspaces(owner)]);
   const limit = workspaceLimit(access.founderPass);
   const used = workspaces.filter((item) => item.live).length;
+  // Checkout is tied to an owned analysis, so the pass returns the founder to a workspace.
+  const upgradeFrom = workspaces.find((item) => item.live && item.latestAnalysisId)?.latestAnalysisId ?? null;
 
   return (
     <div className="space-y-6">
@@ -56,6 +59,14 @@ async function Account() {
             ? `Your first research run in each workspace is included. After that, one research credit runs fresh research for a workspace (Founder Pass adds ${FOUNDER_REFRESHES}, shared across workspaces, at most one new run per workspace a day). Browsing results, switching workspaces and exporting never use a credit.`
             : "Explorer includes one workspace, one free research run, three qualified prospects and three saved prospects."}
         </p>
+        {!access.founderPass && upgradeFrom && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sun-soft/70 p-4">
+            <p className="max-w-md text-sm">
+              <strong>Founder Pass · $19 once.</strong> Five workspaces, every result from your research, full competitor pricing, unlimited saves, CSV export and ten research credits. No subscription.
+            </p>
+            <UpgradeButton analysisId={upgradeFrom} label="Get Founder Pass · $19" />
+          </div>
+        )}
         {access.legacyCreditsConverted > 0 && (
           <p className="mt-2 text-sm">Your {access.legacyCreditsConverted} earlier research {access.legacyCreditsConverted === 1 ? "credit was" : "credits were"} carried over one-for-one, and are included above.</p>
         )}

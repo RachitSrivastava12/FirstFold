@@ -7,7 +7,7 @@ import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
 import { requireWorkspace } from "@/lib/server/workspace";
 
-export const metadata: Metadata = { title: "Website Analysis" };
+export const metadata: Metadata = { title: "Website Review" };
 
 /** Its own boundary, so moving between workspace pages shows the skeleton at once. */
 export default function Page({ params }: PageProps<"/analyse/[id]/website">) {

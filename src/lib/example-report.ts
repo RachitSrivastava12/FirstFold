@@ -30,7 +30,8 @@ export const strongestSegment = {
   why: "Owners still build rotas in spreadsheets, turnover is high, and shift swaps happen weekly. They feel the pain Tidyshift already solves.",
 } as const;
 
-export type Fit = "Strong" | "Good";
+/** The same two questions the real report answers separately: how well they fit, and whether they asked. */
+export type Fit = "Strong fit" | "Plausible fit" | "Asking for help";
 
 export const customerMatches: ReadonlyArray<{
   name: string;
@@ -38,6 +39,7 @@ export const customerMatches: ReadonlyArray<{
   signal: string;
   source: string;
   fit: Fit;
+  intent: string;
   /** What the report suggests doing next (fictional). */
   next: string;
 }> = [
@@ -46,7 +48,8 @@ export const customerMatches: ReadonlyArray<{
     detail: "4 locations",
     signal: "Hiring six part-time baristas",
     source: "Job listing",
-    fit: "Strong",
+    fit: "Strong fit",
+    intent: "Hasn’t asked for this",
     next: "Ask how they’ll schedule six new part-timers across four cafés.",
   },
   {
@@ -54,7 +57,8 @@ export const customerMatches: ReadonlyArray<{
     detail: "3 locations",
     signal: "Owner posted about rota chaos over the holidays",
     source: "Public post",
-    fit: "Strong",
+    fit: "Asking for help",
+    intent: "Described the problem",
     next: "Reply to the owner’s post about holiday rota chaos, saying you built Tidyshift.",
   },
   {
@@ -62,7 +66,8 @@ export const customerMatches: ReadonlyArray<{
     detail: "2 locations",
     signal: "Opening a second site in March",
     source: "Local news",
-    fit: "Good",
+    fit: "Plausible fit",
+    intent: "Hasn’t asked for this",
     next: "Offer a set-up call before the second site opens in March.",
   },
 ];
@@ -82,16 +87,16 @@ export const conversionFindings = [
   },
 ] as const;
 
-export const productOpportunities = [
+export const marketSignals = [
   {
-    title: "Add Toast POS labour sync",
-    detail: "Requested in public reviews of three competing tools.",
-    priority: "High",
+    title: "Competitors charge per user",
+    detail: "Two of three alternatives publish per-user prices, quoted from their pricing pages. Per-location pricing is an angle worth testing.",
+    label: "Verified",
   },
   {
-    title: "Approve shift swaps by text message",
-    detail: "Managers in the target segment rarely open web dashboards mid-shift.",
-    priority: "Medium",
+    title: "Shift swaps over group chat",
+    detail: "Raised by three independent owners in public threads. A pain pattern to test, not proof they would pay.",
+    label: "3 sources",
   },
 ] as const;
 

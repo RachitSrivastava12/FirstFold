@@ -168,7 +168,7 @@ export function TransformationShowcase() {
             id="transformation-title"
             eyebrow="Website transformation"
             title="Generic in. Specific out."
-            description="FirstFold rewrites your landing page around the customers it found, then explains every change. Drag the handle to compare."
+            description="FirstFold suggests a sharper headline, supporting line and call to action for the customers it found, and explains every change. Drag the handle to compare."
           />
           <IllustrativeLabel className="self-start md:self-auto">Illustrative redesign · not a real result</IllustrativeLabel>
         </div>

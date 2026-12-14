@@ -303,6 +303,36 @@ describe("partial failures and budgets", () => {
     expect(view.result?.opportunities.length).toBeGreaterThan(0);
   });
 
+  it("finishes with what was verified when a later step keeps failing, instead of failing the run", async () => {
+    // A failure after sources were assessed must not discard them (final audit, 2026-12-14).
+    const world = scriptedWorld(LINKWELL);
+    const original = world.deps.llm!;
+    let assessments = 0;
+    world.deps.llm = (async (request: Parameters<typeof original>[0]) => {
+      if (request.name === "opportunity_assessment" && ++assessments > 1) throw new AppError("provider_busy", "Model unavailable");
+      return original(request);
+    }) as typeof original;
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(run?.status).toBe("completed");
+    const result = toOpportunityView(run!).result!;
+    expect(result.completeness).toBe("partial");
+    expect(result.limitations.join(" ")).toMatch(/everything verified up to that point/);
+    expect(result.metrics.assessed).toBeGreaterThan(0);
+  });
+
+  it("fails the run (so the allowance is returned) when a step fails before anything was verified", async () => {
+    const world = scriptedWorld(LINKWELL);
+    const original = world.deps.llm!;
+    world.deps.llm = (async (request: Parameters<typeof original>[0]) => {
+      if (request.name === "opportunity_assessment") throw new AppError("provider_busy", "Model unavailable");
+      return original(request);
+    }) as typeof original;
+    const id = await seedAnalysis(world.store, LINKWELL);
+    const run = await runOpportunityResearchToCompletion(world.deps, id, EVAL_OWNER);
+    expect(run?.status).toBe("failed");
+  });
+
   it("counts failed model attempts against the cap", async () => {
     const { result, world } = await runOfflineEvaluation(LINKWELL, { modelFailures: 1, limits: { secondPassSearches: 0 } });
     const sent = Object.values(world.calls.llm).reduce((sum, count) => sum + count, 0);

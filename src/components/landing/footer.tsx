@@ -28,7 +28,7 @@ export async function Footer() {
           <a href="#top" className="group -m-1 inline-flex rounded-lg p-1" aria-label="FirstFold, back to top">
             <Logo />
           </a>
-          <p className="mt-2 text-sm text-muted">Growth intelligence for people who build.</p>
+          <p className="mt-2 text-sm text-muted">Evidence-backed customer research for people who build.</p>
         </div>
 
         <nav aria-label="Footer">

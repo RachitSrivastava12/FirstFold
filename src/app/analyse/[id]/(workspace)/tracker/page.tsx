@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import { TrackerExperience } from "@/components/workspace/tracker/tracker-experience";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
@@ -7,6 +8,8 @@ import { requireAccountOwner } from "@/lib/server/http";
 import { countActiveTracked } from "@/lib/server/product-store";
 import { loadResearchContext } from "@/lib/server/workspace-research";
 import { SignInPrompt } from "@/components/auth/sign-in-prompt";
+
+export const metadata: Metadata = { title: "Tracker" };
 
 export default function Page({ params }: PageProps<"/analyse/[id]/tracker">) {
   return <Suspense fallback={<WorkspacePageSkeleton />}><Content params={params} /></Suspense>;

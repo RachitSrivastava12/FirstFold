@@ -9,10 +9,11 @@ import {
   detectedFeatures,
   exampleProduct,
   headlineRewrite,
-  productOpportunities,
+  marketSignals,
   strongestSegment,
   understandFacts,
 } from "@/lib/example-report";
+import type { Fit } from "@/lib/example-report";
 import { cn } from "@/lib/utils";
 
 function PanelTitle({ kicker, children }: { kicker: string; children: ReactNode }) {
@@ -51,14 +52,11 @@ function UnderstandPanel() {
   );
 }
 
-function FitMark({ fit }: { fit: "Strong" | "Good" }) {
+function FitMark({ fit, intent }: { fit: Fit; intent: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-sm font-medium">
-      <span
-        aria-hidden="true"
-        className={cn("size-2 rounded-full", fit === "Strong" ? "bg-leaf" : "bg-sun")}
-      />
-      {fit} fit
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold sm:flex-col sm:items-end">
+      <span className={cn("rounded-full px-2.5 py-1", fit === "Asking for help" ? "bg-leaf-soft" : "bg-sun-soft")}>{fit}</span>
+      <span className="text-muted">{intent}</span>
     </span>
   );
 }
@@ -88,12 +86,12 @@ function DiscoverPanel() {
                 Next: {match.next}
               </p>
             </div>
-            <FitMark fit={match.fit} />
+            <FitMark fit={match.fit} intent={match.intent} />
           </li>
         ))}
       </ul>
       <p className="mt-4 text-sm text-muted">
-        Hover a business to see the suggested next step. These businesses are fictional; in a real report every match links to its public source.
+        Hover a business to see the suggested next step. Fit and buying intent are always shown separately. These businesses are fictional; in a real report every match links to its public source.
       </p>
     </div>
   );
@@ -122,14 +120,14 @@ function ImprovePanel() {
         </ol>
       </div>
       <div>
-        <PanelTitle kicker="Product opportunities">What would add value</PanelTitle>
+        <PanelTitle kicker="Market intelligence">What the market shows</PanelTitle>
         <ul className="space-y-3">
-          {productOpportunities.map((item) => (
+          {marketSignals.map((item) => (
             <li key={item.title} className="rounded-2xl border border-sand-deep bg-white p-4">
               <p className="flex items-center justify-between gap-3 font-semibold leading-snug">
                 {item.title}
                 <span className="shrink-0 font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-muted">
-                  {item.priority}
+                  {item.label}
                 </span>
               </p>
               <p className="mt-1 text-sm leading-relaxed text-muted">{item.detail}</p>
@@ -176,7 +174,7 @@ function TransformPanel() {
 const tabs: DemoTab[] = [
   { id: "understand", label: "Understand", hint: "What you sell and how it reads", content: <UnderstandPanel /> },
   { id: "discover", label: "Discover", hint: "Who needs it, with evidence", content: <DiscoverPanel /> },
-  { id: "improve", label: "Improve", hint: "Fixes for your site and product", content: <ImprovePanel /> },
+  { id: "improve", label: "Improve", hint: "Site fixes and market signals", content: <ImprovePanel /> },
   { id: "transform", label: "Transform", hint: "A sharper first impression", content: <TransformPanel /> },
 ];
 
@@ -187,7 +185,7 @@ export function ProductDemo() {
         <SectionHeading
           id="demo-title"
           eyebrow="Example report"
-          title="One URL in. A growth plan out."
+          title="One URL in. A customer plan out."
           description="Here’s what FirstFold produces for a fictional scheduling tool called Tidyshift. Click through to see each part of the report."
         />
 

@@ -93,6 +93,13 @@ export function WorkspaceShell({ snapshot, others = null, children }: { snapshot
             <Plus aria-hidden="true" className="size-4" />
             Analyse another website
           </Link>
+          {others !== null ? (
+            <nav aria-label="Account" className="flex items-center justify-center gap-4 text-xs font-semibold text-muted">
+              <Link href="/workspaces" className="inline-flex min-h-9 items-center underline-offset-4 hover:text-ink hover:underline">All workspaces</Link>
+              <span aria-hidden="true" className="size-1 rounded-full bg-sand-deep" />
+              <Link href="/account" className="inline-flex min-h-9 items-center underline-offset-4 hover:text-ink hover:underline">Account &amp; plan</Link>
+            </nav>
+          ) : null}
           <p className="text-center text-xs leading-relaxed text-muted">
             {analysed ? `Analysed ${analysed}` : null}
             {analysed && snapshot.sources.length > 0 ? " · " : null}

@@ -28,7 +28,7 @@ const plans: Plan[] = [
       "Three qualified prospects with evidence and editable drafts",
       "Verified competitors, one pain point and one experiment",
       "Save up to three prospects",
-      "Pre-researched example workspace",
+      "A pre-researched example to explore first",
     ],
     cta: "Analyse my website",
     featured: false,
@@ -38,7 +38,7 @@ const plans: Plan[] = [
     price: "$19",
     cadence: "one-time",
     summary: "Turn evidence into a focused customer workflow.",
-    lead: "Everything in Free, plus",
+    lead: "Everything in Explorer, plus",
     features: [
       "Five workspaces, each with one included research run",
       "Ten research credits: each one re-runs research in any workspace after its included run",

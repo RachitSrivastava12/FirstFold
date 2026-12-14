@@ -42,7 +42,10 @@ export type LeasedStepOptions<S> = {
 };
 
 export function researchError(error: AppError): StageError {
-  return { ...error.toStageError(), retryable: error.code !== "config_missing" };
+  const base = { ...error.toStageError(), retryable: error.code !== "config_missing" };
+  // Inside a run this is the run's own spending cap (or a provider's credits), not the site-wide daily limit.
+  if (error.code === "budget_exceeded") return { ...base, message: "This research run reached its spending limit before it could verify anything." };
+  return base;
 }
 
 /** Runs the run's next step if it is due and unleased. Returns the run as stored afterwards. */

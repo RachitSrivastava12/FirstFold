@@ -101,6 +101,7 @@ export function OpportunityExperience({
   const result: OpportunityResearch | null = data.research?.result ?? null;
   const { entitlement, restricted } = data;
   const allowance = researchAllowance(entitlement, data.workspace ?? null);
+  const creditBar = <CreditBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} creditsLeft={entitlement.refreshesRemaining} busy={busy} onRun={() => void post("refresh")} />;
 
   return (
     <div className="workspace-container space-y-7 py-7 sm:py-9">
@@ -136,9 +137,8 @@ export function OpportunityExperience({
 
       {error && <p role="alert" className="rounded-xl border border-coral/40 bg-white p-4 text-sm text-coral">{error}</p>}
 
-      {result && !running && (
-        <CreditBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} creditsLeft={entitlement.refreshesRemaining} busy={busy} onRun={() => void post("refresh")} />
-      )}
+      {/* Founder Pass: the re-run control sits above the results. Explorer: results come first; the upgrade note follows them. */}
+      {result && !running && entitlement.founderPass && creditBar}
 
       {result && (
         <Results
@@ -151,6 +151,8 @@ export function OpportunityExperience({
           onSaved={(id) => setSaved((current) => new Set(current).add(id))}
         />
       )}
+
+      {result && !running && !entitlement.founderPass && creditBar}
 
       <OpportunityDrawer
         analysisId={analysisId}
@@ -445,7 +447,7 @@ function OpportunityCard({ analysisId, item, saved, live = false, onOpen, onSave
         )}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" onClick={onOpen} className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-ink px-4 text-sm font-bold text-cream hover:bg-ink/85">
-            Evidence & draft
+            {item.messageDraft ? "Evidence & draft" : "See evidence"}
           </button>
           {!saved && !live && (
             <button type="button" onClick={() => void quickSave()} disabled={saving === "saving"} className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-ink/20 px-4 text-sm font-semibold hover:border-ink/50 disabled:opacity-60">

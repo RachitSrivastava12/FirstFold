@@ -71,7 +71,7 @@ export default function PrivacyPage() {
         <ul>
           <li><strong>Supabase</strong>: database and sign-in (your account, workspaces and results).</li>
           <li><strong>Vercel</strong>: hosting and request logs.</li>
-          <li><strong>Google</strong>: Google sign-in, if you use it; and the Gemini API, which reads website and source text to write reviews and assess research findings.</li>
+          <li><strong>Google</strong>: Google sign-in, if you use it; and the Gemini API, which reads website and source text to write reviews and assess research findings. On Gemini’s free tier, Google may use that content to improve its products; we send it public web text and what you tell us about your product, never your email address or payment details.</li>
           <li><strong>Firecrawl</strong>: fetches public web pages and runs web searches.</li>
           <li><strong>Exa</strong>: web search, used only to find addresses of public pages that we then read ourselves.</li>
           <li><strong>Hacker News (Algolia search API) and GitHub</strong>: public posts and issues, read through their public APIs.</li>

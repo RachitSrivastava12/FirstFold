@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Bookmark, BookmarkCheck } from "lucide-react";
 import { CopyButton } from "@/components/workspace/copy-button";
+import { lowerFirst } from "@/lib/utils";
 import { Drawer } from "@/components/workspace/drawer";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { CONFIDENCE_TEXT, FIT_TEXT, INTENT_TEXT, LABEL_TEXT, type Opportunity } from "@/lib/intelligence/opportunities";
@@ -99,7 +100,7 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, live = 
             <Fact title="Buying intent">
               {item.assessment ? `${INTENT_TEXT[item.assessment.intent.level]}. ${item.assessment.intent.explanation}` : item.track === "demand" ? (item.demand?.buyingIntent === "stated" ? "Stated in the source" : "Not stated. A problem is not a purchase decision.") : item.track === "customers" ? "Not shown. They fit your buyer; they haven’t asked for this." : "Not applicable: a channel, not a buyer."}
             </Fact>
-            <Fact title="Evidence confidence">{item.assessment ? `${CONFIDENCE_TEXT[item.assessment.confidence.level]}. ${item.assessment.confidence.reasons.join("; ")}` : "Not assessed in this saved result. Check the cited source."}</Fact>
+            <Fact title="Evidence confidence">{item.assessment ? `${CONFIDENCE_TEXT[item.assessment.confidence.level]}. ${item.assessment.confidence.reasons.map((reason, index) => (index === 0 ? reason : lowerFirst(reason))).join("; ")}` : "Not assessed in this saved result. Check the cited source."}</Fact>
           </section>
 
           <section>
@@ -153,7 +154,7 @@ function DrawerBody({ analysisId, item, productName, saved, founderPass, live = 
           <div className="sticky -bottom-5 -mx-5 -mb-5 flex flex-wrap items-center gap-2 border-t border-sand-deep bg-cream px-5 py-4 sm:-mx-6 sm:px-6">
             <button type="button" disabled={state === "saving"} onClick={() => void save("saved")} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 font-bold text-cream disabled:opacity-50">
               {saved || state === "saved" ? <BookmarkCheck aria-hidden="true" className="size-4" /> : <Bookmark aria-hidden="true" className="size-4" />}
-              {state === "saving" ? "Saving…" : saved || state === "saved" ? "Saved · update draft" : "Save to tracker"}
+              {state === "saving" ? "Saving…" : saved || state === "saved" ? (item.messageDraft ? "Saved · update draft" : "Saved") : "Save to tracker"}
             </button>
             <button type="button" disabled={state === "saving"} onClick={() => void save("dismissed")} className="rounded-full border border-sand-deep bg-white px-4 py-2.5 font-semibold">Not relevant</button>
             <p className="w-full text-xs" aria-live="polite">
