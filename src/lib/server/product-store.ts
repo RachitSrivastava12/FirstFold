@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { AppError } from "@/lib/server/app-error";
 import { getSupabaseConfig } from "@/lib/server/env";
@@ -83,7 +84,14 @@ function check(error: { message: string } | null, action: string) {
  * Entitlements and workspaces
  * ------------------------------------------------------------------------- */
 
-export async function entitlement(owner: string): Promise<Entitlement> {
+/**
+ * Per-request memoisation (React `cache`): the workspace layout and page read
+ * the same plan, workspace list and analysis index. Scoped to one server
+ * render, keyed by owner, so nothing is shared between requests or users and
+ * a payment or tracker change is visible on the next request. Outside a
+ * render (route handlers, tests) it does not memoise.
+ */
+export const entitlement = cache(async (owner: string): Promise<Entitlement> => {
   const client = db();
   if (!client) return local.entitlements.get(owner) ?? NO_ENTITLEMENT;
   const { data, error } = await client.from("founder_entitlements").select("founder_pass,refreshes_remaining,free_research_used,legacy_credits_converted").eq("owner_hash", owner).maybeSingle();
@@ -94,7 +102,7 @@ export async function entitlement(owner: string): Promise<Entitlement> {
     freeResearchUsed: data?.free_research_used === true,
     legacyCreditsConverted: data?.legacy_credits_converted ?? 0,
   };
-}
+});
 
 export function workspaceLimit(founderPass: boolean): number {
   return founderPass ? FOUNDER_WORKSPACES : EXPLORER_WORKSPACES;
@@ -137,7 +145,7 @@ export function assignMemoryWorkspace(owner: string, domain: string, host: strin
 }
 
 /** The owner's workspaces in plan order (the earliest stay active when over the limit). */
-export async function listWorkspaces(owner: string): Promise<WorkspaceSummary[]> {
+export const listWorkspaces = cache(async (owner: string): Promise<WorkspaceSummary[]> => {
   const client = db();
   if (!client) return memoryWorkspaces(owner);
   const { data, error } = await client.rpc("owner_workspaces", { p_owner: owner });
@@ -155,6 +163,38 @@ export async function listWorkspaces(owner: string): Promise<WorkspaceSummary[]>
     latestUrl: typeof row.latest_url === "string" ? row.latest_url : null,
     analysesCount: Number(row.analyses_count ?? 0),
   }));
+});
+
+type OwnedAnalysis = { id: string; workspaceId: string | null; hasResearch: boolean };
+
+/**
+ * Every analysis of the owner, newest first, with its workspace and whether
+ * it holds opportunities research. One small query (ids and kinds only, no
+ * research payloads) that answers workspace and research-home questions which
+ * used to take up to five sequential round trips. Null without Supabase.
+ */
+const ownerAnalyses = cache(async (owner: string): Promise<OwnedAnalysis[] | null> => {
+  const client = db();
+  if (!client) return null;
+  const { data, error } = await client.from("analyses").select("id,workspace_id,research_runs(kind)").eq("owner_hash", owner).order("created_at", { ascending: false }).limit(500);
+  check(error, "list owner analyses");
+  return (data ?? []).map((row) => ({
+    id: String(row.id),
+    workspaceId: (row.workspace_id as string | null) ?? null,
+    hasResearch: ((row.research_runs as Array<{ kind: string }> | null) ?? []).some((run) => run.kind === "opportunities"),
+  }));
+});
+
+/**
+ * The analysis holding the workspace's research (see research-home.ts), from
+ * the owner index. Undefined without Supabase, where the caller asks the store.
+ */
+export async function researchHomeFromIndex(analysisId: string, owner: string): Promise<string | undefined> {
+  const index = await ownerAnalyses(owner);
+  if (!index) return undefined;
+  const own = index.find((item) => item.id === analysisId);
+  if (!own || own.hasResearch || !own.workspaceId) return analysisId;
+  return index.find((item) => item.workspaceId === own.workspaceId && item.hasResearch)?.id ?? analysisId;
 }
 
 /** The workspace an owned analysis belongs to, with its plan state. */
@@ -164,9 +204,11 @@ export async function workspaceForAnalysis(analysisId: string, owner: string): P
   if (!client) {
     workspaceId = local.analysisWorkspace.get(analysisId) ?? null;
   } else {
-    const { data, error } = await client.from("analyses").select("workspace_id").eq("id", analysisId).eq("owner_hash", owner).maybeSingle();
-    check(error, "read analysis workspace");
-    workspaceId = (data?.workspace_id as string | null | undefined) ?? null;
+    // Both reads are per-request memoised and run together.
+    const [index, workspaces] = await Promise.all([ownerAnalyses(owner), listWorkspaces(owner)]);
+    workspaceId = index?.find((item) => item.id === analysisId)?.workspaceId ?? null;
+    if (!workspaceId) return null;
+    return workspaces.find((item) => item.id === workspaceId) ?? null;
   }
   if (!workspaceId) return null;
   return (await listWorkspaces(owner)).find((item) => item.id === workspaceId) ?? null;
@@ -186,15 +228,11 @@ export async function workspaceAnalysisIds(analysisId: string, owner: string): P
     if (!workspace || workspace.owner !== owner) return [];
     return [...workspace.analyses].reverse();
   }
-  const { data: own, error } = await client.from("analyses").select("workspace_id").eq("id", analysisId).eq("owner_hash", owner).maybeSingle();
-  check(error, "read analysis workspace");
+  const index = (await ownerAnalyses(owner)) ?? [];
+  const own = index.find((item) => item.id === analysisId);
   if (!own) return [];
-  const workspaceId = (own.workspace_id as string | null | undefined) ?? null;
-  if (!workspaceId) return [analysisId];
-  const { data, error: listError } = await client.from("analyses").select("id").eq("workspace_id", workspaceId).eq("owner_hash", owner).order("created_at", { ascending: false }).limit(50);
-  check(listError, "list workspace analyses");
-  const ids = (data ?? []).map((row) => String(row.id));
-  return ids.includes(analysisId) ? ids : [analysisId, ...ids];
+  if (!own.workspaceId) return [analysisId];
+  return index.filter((item) => item.workspaceId === own.workspaceId).map((item) => item.id);
 }
 
 /** When the workspace's next refresh becomes possible, or null if it can refresh now. */

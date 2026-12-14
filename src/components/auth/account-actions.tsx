@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
 async function post(path: string, body: object = {}) {
@@ -11,7 +10,6 @@ async function post(path: string, body: object = {}) {
 }
 
 export function SignOutButton({ className }: { className?: string }) {
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
   return (
     <button
@@ -20,8 +18,9 @@ export function SignOutButton({ className }: { className?: string }) {
       onClick={async () => {
         setBusy(true);
         await post("/api/auth/signout").catch(() => undefined);
-        router.push("/");
-        router.refresh();
+        // A full page load, not a client navigation: it discards this browser's cached copies of private pages.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- intentional full reload on sign-out
+        window.location.assign("/");
       }}
       className={className ?? "inline-flex min-h-11 items-center gap-2 rounded-full border-2 border-ink px-4 text-sm font-bold hover:bg-sand"}
     >
@@ -33,7 +32,6 @@ export function SignOutButton({ className }: { className?: string }) {
 
 /** Permanent deletion, behind a typed confirmation. */
 export function DeleteAccount() {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,8 +59,9 @@ export function DeleteAccount() {
             setError("");
             try {
               await post("/api/auth/delete", { confirm: "delete" });
-              router.push("/?deleted=1");
-              router.refresh();
+              // A full page load discards this browser's cached copies of private pages.
+              // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- intentional full reload after deletion
+              window.location.assign("/?deleted=1");
             } catch (caught) {
               setError(caught instanceof Error ? caught.message : "Please try again.");
               setBusy(false);

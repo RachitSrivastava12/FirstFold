@@ -1,4 +1,4 @@
-import { workspaceAnalysisIds } from "@/lib/server/product-store";
+import { researchHomeFromIndex, workspaceAnalysisIds } from "@/lib/server/product-store";
 import type { AnalysisStore } from "@/lib/server/store/types";
 
 /**
@@ -21,6 +21,10 @@ import type { AnalysisStore } from "@/lib/server/store/types";
  * checked that `analysisId` belongs to `owner`.
  */
 export async function researchAnalysisId(store: AnalysisStore, analysisId: string, owner: string): Promise<string> {
+  // With Supabase: one owner-scoped index query, no research payloads.
+  const indexed = await researchHomeFromIndex(analysisId, owner);
+  if (indexed !== undefined) return indexed;
+  // In-memory store (local development, tests): ask the store directly.
   if (await store.getResearch(analysisId, "opportunities")) return analysisId;
   const siblings = await workspaceAnalysisIds(analysisId, owner);
   for (const id of siblings) {

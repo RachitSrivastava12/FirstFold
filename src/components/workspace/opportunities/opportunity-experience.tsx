@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowUpRight, Bookmark, BookmarkCheck, ChevronDown, Download, Search } from "lucide-react";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { BuyerModelPicker } from "@/components/workspace/opportunities/buyer-model";
@@ -45,6 +46,7 @@ export function OpportunityExperience({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Opportunity | null>(null);
   const [saved, setSaved] = useState(() => new Set(savedIds));
+  const router = useRouter();
   const url = `/api/analyses/${analysisId}/opportunities`;
   const lastNudge = useRef(0);
   const [now, setNow] = useState<number | null>(null);
@@ -148,7 +150,11 @@ export function OpportunityExperience({
           hidden={restricted.opportunities}
           saved={saved}
           onOpen={setSelected}
-          onSaved={(id) => setSaved((current) => new Set(current).add(id))}
+          onSaved={(id) => {
+            setSaved((current) => new Set(current).add(id));
+            // Drops cached copies of other workspace pages (staleTimes) so the Tracker shows this save.
+            router.refresh();
+          }}
         />
       )}
 
@@ -160,12 +166,15 @@ export function OpportunityExperience({
         productName={hints.productName}
         saved={selected ? saved.has(selected.id) : false}
         onClose={() => setSelected(null)}
-        onSaved={(id, status) => setSaved((current) => {
-          const next = new Set(current);
-          if (status === "dismissed") next.delete(id);
-          else next.add(id);
-          return next;
-        })}
+        onSaved={(id, status) => {
+          setSaved((current) => {
+            const next = new Set(current);
+            if (status === "dismissed") next.delete(id);
+            else next.add(id);
+            return next;
+          });
+          router.refresh();
+        }}
         founderPass={entitlement.founderPass}
         live={running && !result?.opportunities.some((item) => item.id === selected?.id)}
       />

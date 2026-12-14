@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { CopyButton } from "@/components/workspace/copy-button";
 import { Drawer } from "@/components/workspace/drawer";
@@ -40,6 +41,7 @@ export function TrackerExperience({ analysisId, opportunities, paid, initialEntr
   const [error, setError] = useState("");
   const [saving, setSaving] = useState<"idle" | "saving" | "saved">("idle");
   const endpoint = `/api/analyses/${analysisId}/tracker`;
+  const router = useRouter();
   const byId = new Map(opportunities.map((item) => [item.id, item]));
   const active = entries.filter((entry) => entry.status !== "dismissed");
   const dismissed = entries.filter((entry) => entry.status === "dismissed");
@@ -61,6 +63,8 @@ export function TrackerExperience({ analysisId, opportunities, paid, initialEntr
     const body = await response.json();
     setEntries((current) => current.map((item) => (item.opportunityId === entry.opportunityId ? body.entry : item)));
     setSaving("saved");
+    // Drops cached copies of other workspace pages (staleTimes) so they show this change.
+    router.refresh();
   }
 
   const edit = (changes: Partial<TrackedOpportunity>) => selected && setEntries((current) => current.map((item) => (item.opportunityId === selected.opportunityId ? { ...item, ...changes } : item)));
