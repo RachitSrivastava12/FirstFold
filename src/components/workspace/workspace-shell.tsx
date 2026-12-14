@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronsUpDown, Database, Plus } from "lucide-react";
 import { Logo, LogoMark } from "@/components/brand/logo";
 import { ResearchPulse } from "@/components/workspace/research-pulse";
+import { AskFirstFold } from "@/components/workspace/assistant/ask-firstfold";
 import { SiteIcon } from "@/components/workspace/site-icon";
 import { MobileTabBar, SidebarNav } from "@/components/workspace/workspace-nav";
 import type { AnalysisSnapshot } from "@/lib/analysis/types";
@@ -145,6 +146,7 @@ export function WorkspaceShell({ snapshot, others = null, children }: { snapshot
 
         <MobileTabBar analysisId={snapshot.id} />
         <ResearchPulse analysisId={snapshot.id} />
+        <AskFirstFold analysisId={snapshot.id} productName={name} />
       </div>
     </div>
   );

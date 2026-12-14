@@ -11,10 +11,19 @@ const links = [
   { href: "#how-it-works", label: "How it works" },
   { href: "#pricing", label: "Pricing" },
   { href: "/example", label: "Example" },
-  { href: "/workspaces", label: "My workspaces" },
 ] as const;
 
-export function Navbar() {
+/** Signed-in state from the server; null while it is still loading (nothing account-related is shown). */
+export type NavAccount = "signed-in" | "signed-out" | null;
+
+export function accountLink(account: NavAccount): { href: string; label: string } | null {
+  if (account === "signed-in") return { href: "/workspaces", label: "My workspaces" };
+  // Returning users land in their workspaces after signing in.
+  if (account === "signed-out") return { href: "/signin?next=%2Fworkspaces", label: "Sign in" };
+  return null;
+}
+
+export function Navbar({ account = null }: { account?: NavAccount }) {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
@@ -41,6 +50,7 @@ export function Navbar() {
   }, [open]);
 
   const close = () => setOpen(false);
+  const auth = accountLink(account);
 
   return (
     <header
@@ -68,6 +78,20 @@ export function Navbar() {
         </ul>
 
         <div className="flex items-center gap-2">
+          {auth ? (
+            <a
+              href={auth.href}
+              className={cn(
+                "hidden min-h-10 items-center rounded-full px-2.5 text-sm font-semibold whitespace-nowrap text-ink underline decoration-sun decoration-2 underline-offset-4 transition-colors hover:decoration-ink",
+                // Narrow phones keep the short "Sign in" in the bar; every account link is also in the menu.
+                account === "signed-in" ? "sm:inline-flex" : "min-[390px]:inline-flex",
+              )}
+            >
+              {auth.label}
+            </a>
+          ) : (
+            <span aria-hidden="true" className="invisible hidden min-h-10 px-2.5 text-sm font-semibold min-[390px]:inline-flex">Sign in</span>
+          )}
           <StartLink className={cn(buttonStyles.primary, "min-h-10 px-4 text-sm")}>
             Get started
           </StartLink>
@@ -97,6 +121,13 @@ export function Navbar() {
               </a>
             </li>
           ))}
+          {auth && (
+            <li className="mt-1 border-t border-sand-deep/70 pt-1">
+              <a href={auth.href} onClick={close} className="flex min-h-12 items-center font-display text-xl font-semibold tracking-tight">
+                {auth.label}
+              </a>
+            </li>
+          )}
         </ul>
       </div>
     </header>

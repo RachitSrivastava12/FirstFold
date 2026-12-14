@@ -2,7 +2,9 @@ import { FinalCta } from "@/components/landing/final-cta";
 import { Footer } from "@/components/landing/footer";
 import { Hero } from "@/components/landing/hero";
 import { HowItWorks } from "@/components/landing/how-it-works";
+import { Suspense } from "react";
 import { Navbar } from "@/components/landing/navbar";
+import { NavbarWithAccount } from "@/components/landing/navbar-account";
 import { Pricing } from "@/components/landing/pricing";
 import { ProductDemo } from "@/components/landing/product-demo";
 import { TransformationShowcase } from "@/components/landing/transformation-showcase";
@@ -17,7 +19,9 @@ export default function HomePage() {
         Skip to content
       </a>
       <div id="top" />
-      <Navbar />
+      <Suspense fallback={<Navbar />}>
+        <NavbarWithAccount />
+      </Suspense>
       <main id="main">
         <Hero />
         <ProductDemo />
