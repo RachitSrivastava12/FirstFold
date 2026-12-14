@@ -46,6 +46,7 @@ import { findContactRoute, painEvidence, qualify, rankOpportunities, teamPageLin
 import { individualBuyers, priority, screenCandidate, type ScreenContext } from "@/lib/server/opportunities/screen";
 import { isPublishingPlatform, ownerKey, profilesFromHnAbout, profilesFromPage } from "@/lib/server/opportunities/profiles";
 import { dedupeSources, needsPageRead, type FoundSource } from "@/lib/server/opportunities/sources";
+import { mergeWithPrevious, previousResult } from "@/lib/server/opportunities/merge";
 import { buildStrategy, sourcePolicy, strategyMessages, strategyProposalSchema, trackQuotas, type SourcePolicy } from "@/lib/server/opportunities/strategy";
 import { TRIAGE_BATCH, TRIAGE_REJECTION, triageMessages, triageRemoves, triageSchema } from "@/lib/server/opportunities/triage";
 import { advanceLeasedRun } from "@/lib/server/research/engine";
@@ -214,6 +215,8 @@ const stateSchema = z.object({
   fetched: count,
   candidatesByTrack: z.partialRecord(z.enum(RESEARCH_TRACKS), z.number().int()).optional(),
   limitations: z.array(z.string()).optional(),
+  /** The last completed result, kept by a restart ("Research deeper"): shown while this run works, merged into its result. */
+  previous: z.unknown().optional(),
 });
 export type OpportunityState = z.infer<typeof stateSchema>;
 
@@ -397,7 +400,7 @@ async function finishPartially(deps: OpportunityDeps, context: Context, state: O
     research.market = await marketStep(deps, context, state, research, pain);
     research.usage = { ...(state.usage as ResearchUsage) };
     research.completeness = "partial";
-    return opportunityResearchSchema.parse(research);
+    return mergeWithPrevious(opportunityResearchSchema.parse(research), previousResult(state.previous));
   } catch (finaliseError) {
     deps.log?.("partial finalise failed", { analysisId: context.analysisId, code: toAppError(finaliseError).code });
     return null;
@@ -484,7 +487,7 @@ async function runStep(deps: OpportunityDeps, context: Context, step: ResearchSt
       research.market = await marketStep(deps, context, state, research, pain);
       // The synthesis call is part of this run's usage too.
       research.usage = { ...(state.usage as ResearchUsage) };
-      return { step: "done", result: opportunityResearchSchema.parse(research) };
+      return { step: "done", result: mergeWithPrevious(opportunityResearchSchema.parse(research), previousResult(state.previous)) };
     }
     case "done":
       throw new AppError("internal", "research already done");
@@ -1700,6 +1703,8 @@ export type OpportunityView = {
 export function toOpportunityView(run: ResearchRun): OpportunityView {
   const state = viewState(run.state);
   const result = run.status === "completed" ? opportunityResearchSchema.safeParse(run.result) : null;
+  // While a restarted run works (or after it fails), the previous findings stay visible.
+  const previous = run.status === "completed" ? null : previousResult(state.previous);
   const outdated = run.status === "completed" && !result?.success && (run.result as { version?: unknown } | null)?.version !== OPPORTUNITY_SCHEMA_VERSION;
   const phase: OpportunityView["phase"] = run.step === "plan" ? (state.phase ?? "strategy") : run.step === "read" ? (state.readPhase === "read" ? "read" : "triage") : run.step === "assess" && state.assessDone ? "market" : run.step;
   const found = state.found ?? [];
@@ -1718,7 +1723,7 @@ export function toOpportunityView(run: ResearchRun): OpportunityView {
       sourcesRead: Object.values(state.reads ?? {}).filter((status) => status === "ok").length,
       sourcesAssessed: Object.keys(state.assessments ?? {}).length,
     },
-    result: result?.success ? result.data : null,
+    result: result?.success ? result.data : previous,
     live: run.status === "completed" ? null : {
       strategy: state.strategy ?? null,
       developerAudience: state.developerAudience ?? false,

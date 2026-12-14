@@ -200,6 +200,26 @@ export type AcquisitionGoal = (typeof ACQUISITION_GOALS)[number];
 
 export const CUSTOMER_TYPES = ["businesses", "developers", "prosumers", "consumers", "marketplace", "any"] as const;
 
+/** What a "Research deeper" run should concentrate on. */
+export const RESEARCH_FOCUS_AREAS = ["segments", "industries", "geography", "competitors", "pricing", "pain"] as const;
+export type ResearchFocusArea = (typeof RESEARCH_FOCUS_AREAS)[number];
+export const RESEARCH_FOCUS_LABELS: Record<ResearchFocusArea, string> = {
+  segments: "Customer segments",
+  industries: "Industries",
+  geography: "Geographic markets",
+  competitors: "Competitor discovery",
+  pricing: "Pricing",
+  pain: "Market pain",
+};
+
+export const researchFocusSchema = z.object({
+  /** The founder's own words: what this run should investigate. Untrusted input to prompts. */
+  objective: z.string().trim().max(400).optional(),
+  areas: z.array(z.enum(RESEARCH_FOCUS_AREAS)).max(RESEARCH_FOCUS_AREAS.length).default([]),
+  setAt: z.string().optional(),
+});
+export type ResearchFocus = z.infer<typeof researchFocusSchema>;
+
 export const founderContextSchema = z.object({
   /** Who the founder wants to reach, in their words. */
   targetAudience: shortText.optional(),
@@ -214,6 +234,8 @@ export const founderContextSchema = z.object({
   /** Capabilities the website didn't make clear. */
   extraCapabilities: z.array(shortText.min(1)).max(10).default([]),
   notes: z.string().trim().max(600).optional(),
+  /** Set when a research run is started with an objective; cleared by a run without one. */
+  researchFocus: researchFocusSchema.optional(),
   updatedAt: z.string().optional(),
 });
 export type FounderContext = z.infer<typeof founderContextSchema>;

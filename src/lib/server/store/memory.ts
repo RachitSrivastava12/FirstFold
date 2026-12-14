@@ -190,6 +190,8 @@ export class MemoryAnalysisStore implements AnalysisStore {
     const existing = entry.research.get(kind);
     if (existing && existing.status !== "failed" && !restart) return false;
     const now = this.now().toISOString();
+    // As the SQL functions: a re-run keeps the last completed result (or the one it was restarted from) as `previous`.
+    const kept = existing?.status === "completed" && existing.result ? existing.result : (existing?.state as { previous?: unknown } | undefined)?.previous;
     // A restart gets a new budget; the failed attempt's id can no longer reserve.
     if (existing?.runId) this.liveRunIds.delete(existing.runId);
     const runId = randomUUID();
@@ -202,7 +204,7 @@ export class MemoryAnalysisStore implements AnalysisStore {
       stepAttempts: 0,
       leaseExpiresAt: null,
       leaseToken: null,
-      state: {},
+      state: kept ? { previous: structuredClone(kept) } : {},
       result: null,
       error: null,
       createdAt: existing?.createdAt ?? now,

@@ -1,4 +1,4 @@
-import type { FounderContext } from "@/lib/intelligence/opportunities";
+import { RESEARCH_FOCUS_LABELS, type FounderContext } from "@/lib/intelligence/opportunities";
 import type { CustomerInsights, ProductProfile } from "@/lib/intelligence/schema";
 import { normalizeForMatch } from "@/lib/server/intelligence/evidence";
 import { fenceUntrusted } from "@/lib/server/intelligence/prompts";
@@ -32,6 +32,9 @@ export type ProductBrief = {
   geography: string | null;
   customerType: FounderContext["customerType"] | null;
   goal: FounderContext["acquisitionGoal"] | null;
+  /** The founder's objective for this run ("Research deeper"), if any. */
+  objective: string | null;
+  focusAreas: string[];
   unknowns: string[];
   founderContextUsed: boolean;
   /** Developers are among the buyers or users (from the site's own words, or the founder). */
@@ -103,8 +106,10 @@ export function buildProductBrief(
     geography: founder?.geography?.trim() || null,
     customerType: founder?.customerType ?? null,
     goal: founder?.acquisitionGoal ?? null,
+    objective: founder?.researchFocus?.objective?.trim() || null,
+    focusAreas: (founder?.researchFocus?.areas ?? []).map((area) => RESEARCH_FOCUS_LABELS[area]),
     unknowns: [...profile.missingInformation, ...profile.uncertainties].slice(0, 6),
-    founderContextUsed: Boolean(founder && (founder.targetAudience || founder.competitors.length || founder.notSupported.length || founder.extraCapabilities.length || founder.excludedIndustries.length || founder.acquisitionGoal || founder.customerType || founder.geography || founder.notes)),
+    founderContextUsed: Boolean(founder && (founder.targetAudience || founder.competitors.length || founder.notSupported.length || founder.extraCapabilities.length || founder.excludedIndustries.length || founder.acquisitionGoal || founder.customerType || founder.geography || founder.notes || founder.researchFocus?.objective || founder.researchFocus?.areas.length)),
     developerFacing: founder?.customerType === "developers" || DEVELOPER_TERMS.test(text),
     selfHostable: SELF_HOSTABLE.test([profile.description.value, profile.pricing.value, ...capabilities.map((item) => item.text)].filter(Boolean).join(" ")),
   };
@@ -127,6 +132,8 @@ export function briefForPrompt(brief: ProductBrief): string {
     brief.geography ? `Founder's target geography: ${brief.geography}` : "",
     brief.customerType ? `Founder sells to: ${brief.customerType}` : "",
     brief.excludedIndustries.length ? `Founder excludes industries: ${brief.excludedIndustries.join(", ")}` : "",
+    brief.objective ? `Founder's research objective for this run: ${brief.objective}` : "",
+    brief.focusAreas.length ? `Founder asked this run to focus on: ${brief.focusAreas.join(", ")}` : "",
   ].filter(Boolean);
   return fenceUntrusted(lines.join("\n"));
 }

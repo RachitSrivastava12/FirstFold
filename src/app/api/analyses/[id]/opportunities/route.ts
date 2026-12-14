@@ -8,9 +8,14 @@ import { claimResearch, refundResearch } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
 import { researchAnalysisId } from "@/lib/server/research-home";
 import { opportunityPayload } from "@/lib/server/opportunity-access";
+import { researchFocusSchema } from "@/lib/intelligence/opportunities";
 
 export const maxDuration = 60;
-const bodySchema = z.object({ action: z.enum(["start", "refresh", "advance"]) });
+const bodySchema = z.object({
+  action: z.enum(["start", "refresh", "advance"]),
+  /** "Research deeper": what this run should concentrate on. Saved with the founder context, used by planning. */
+  focus: researchFocusSchema.omit({ setAt: true }).optional(),
+});
 
 async function context(route: RouteContext<"/api/analyses/[id]/opportunities">) {
   const { id } = await route.params;
@@ -60,6 +65,15 @@ export async function POST(request: Request, route: RouteContext<"/api/analyses/
         if (access === "locked") throw new AppError("workspace_locked");
         if (access === "denied") throw new AppError("forbidden", "The analysis isn't finished");
         claimed = access === "included" || access === "refresh";
+        // Only a run that was just claimed records its focus. "Research deeper" always sends one (empty clears
+        // the last); a plain retry sends none and keeps the focus of the run it retries.
+        if (claimed && body.data.focus) {
+          const current = await store.getFounderContext(id);
+          const focus = body.data.focus.objective || body.data.focus.areas.length ? { ...body.data.focus, setAt: new Date().toISOString() } : undefined;
+          if (focus || current?.researchFocus) {
+            await store.saveFounderContext(id, { competitors: [], excludedIndustries: [], notSupported: [], extraCapabilities: [], ...current, researchFocus: focus });
+          }
+        }
         if (refreshing) {
           if (!await store.restartResearch(id, "opportunities")) throw new AppError("forbidden", "Research is already running");
         } else {

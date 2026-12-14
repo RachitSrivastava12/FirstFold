@@ -4,6 +4,8 @@ import { Suspense } from "react";
 import { ArrowUpRight, Compass, Globe2, Loader2, Users } from "lucide-react";
 import { WorkspacePageSkeleton } from "@/components/workspace/workspace-skeletons";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
+import { ResearchDeeper } from "@/components/workspace/research-deeper";
+import { researchDeeperState } from "@/lib/workspace/research-deeper-state";
 import { PaymentStatus } from "@/components/workspace/payment-status";
 import { SignInPrompt } from "@/components/auth/sign-in-prompt";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
@@ -109,7 +111,13 @@ async function Content({ params, searchParams }: PageProps<"/analyse/[id]/overvi
         slug="overview"
         websiteUrl={snapshot.normalizedUrl}
         domain={snapshot.domain}
-        meta={<span className="rounded-full bg-sun-soft px-3 py-1.5 text-xs font-bold text-ink">{!signedIn ? "Not signed in" : access.founderPass ? `Founder Pass · ${creditLabel}` : `Explorer · ${creditLabel}`}</span>}
+        meta={
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-sun-soft px-3 py-1.5 text-xs font-bold text-ink">{!signedIn ? "Not signed in" : access.founderPass ? `Founder Pass · ${creditLabel}` : `Explorer · ${creditLabel}`}</span>
+            {/* After the first run: a full new pass, optionally steered. The first run starts from Opportunities. */}
+            {signedIn && research && !running && <ResearchDeeper analysisId={snapshot.id} state={researchDeeperState(payload)} page="overview" productName={name} variant="secondary" />}
+          </div>
+        }
       />
       <div className="workspace-container space-y-7 py-7 sm:py-9">
         {signedIn && checkout === "return" && (returnedPayment || !access.founderPass) && <PaymentStatus analysisId={snapshot.id} paymentId={returnedPayment} />}

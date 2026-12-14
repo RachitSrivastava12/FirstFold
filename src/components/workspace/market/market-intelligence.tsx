@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ArrowUpRight, ChevronDown, Lock } from "lucide-react";
 import { UpgradeButton } from "@/components/workspace/upgrade-button";
+import { ResearchDeeper } from "@/components/workspace/research-deeper";
+import { researchDeeperState } from "@/lib/workspace/research-deeper-state";
 import { PRICING_MODEL_LABELS, strategyBuyerModel, type Competitor, type ResearchStrategy } from "@/lib/intelligence/opportunities";
 import type { OpportunityPayload } from "@/lib/server/opportunity-access";
 import type { WebsiteHints } from "@/components/workspace/opportunities/opportunity-experience";
@@ -39,12 +41,15 @@ export function MarketIntelligence({ analysisId, payload, hints, ownPricing, fal
   return (
     <div className="workspace-container space-y-10 py-7 sm:py-9">
       <header className="space-y-4 border-b border-sand-deep pb-6">
-        <div className="max-w-2xl">
-          <h2 className="font-display text-3xl leading-tight font-bold tracking-tight">Your market at a glance</h2>
-          <p className="mt-2 text-sm leading-relaxed text-muted">
-            {strategy ? <><strong className="text-ink">{strategyBuyerModel(strategy, live?.developerAudience)}</strong> · Buyer: {strategy.buyer}. </> : null}
-            Facts are quoted from competitors’ own pages; anything inferred is marked as a hypothesis.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <h2 className="font-display text-3xl leading-tight font-bold tracking-tight">Your market at a glance</h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              {strategy ? <><strong className="text-ink">{strategyBuyerModel(strategy, live?.developerAudience)}</strong> · Buyer: {strategy.buyer}. </> : null}
+              Facts are quoted from competitors’ own pages; anything inferred is marked as a hypothesis.
+            </p>
+          </div>
+          {research && <ResearchDeeper analysisId={analysisId} state={researchDeeperState(payload)} page="intelligence" productName={hints.productName} />}
         </div>
         {result && (
           <dl className="grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-4">

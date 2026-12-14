@@ -36,9 +36,11 @@ export async function PUT(request: Request, context: RouteContext<"/api/analyses
   try {
     assertSameOrigin(request);
     const { id, store } = await ownedAnalysis(context);
-    const parsed = founderContextSchema.omit({ updatedAt: true }).safeParse(await readJson(request, 8_192));
+    // The research focus is set only by a research run that was claimed (opportunities route), never here.
+    const parsed = founderContextSchema.omit({ updatedAt: true, researchFocus: true }).safeParse(await readJson(request, 8_192));
     if (!parsed.success) throw new AppError("forbidden", "invalid founder context");
-    await store.saveFounderContext(id, parsed.data);
+    const current = await store.getFounderContext(id);
+    await store.saveFounderContext(id, { ...parsed.data, researchFocus: current?.researchFocus });
     return json<{ context: FounderContext | null }>({ context: await store.getFounderContext(id) });
   } catch (error) {
     return errorResponse(error);

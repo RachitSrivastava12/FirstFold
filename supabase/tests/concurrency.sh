@@ -62,4 +62,43 @@ for ID in "${IDS[@]}"; do run "select public.claim_workspace_research('$ID','$F'
 LEFT=$(run "select refreshes_remaining from public.founder_entitlements where owner_hash='$F'")
 [ "$(grep -c refresh /tmp/ff_c5.$$)" = 2 ] && [ "$LEFT" = 0 ] || fail "refresh race: $(sort /tmp/ff_c5.$$ | uniq -c | xargs) left=$LEFT"
 echo "5 refresh race: 2 refreshed, 3 exhausted, 0 left"
+# 6. Research deeper: one founder double-submits a re-run of one workspace (8 parallel claims + restarts).
+#    Exactly one credit is charged, exactly one restart wins, and the previous result is kept once.
+G=$(hex 7); U=00000000-0000-4000-8000-00000000a701
+run "select public.link_account('$U','$G')" >/dev/null
+run "update public.founder_entitlements set founder_pass = true, refreshes_remaining = 10 where owner_hash='$G'" >/dev/null
+AID=$(analysis "$G" deeper-race.com); run "update public.analyses set status='completed', completed_at=now() where id='$AID'" >/dev/null
+run "select public.claim_workspace_research('$AID','$G',false)" >/dev/null
+PREV='{"version":9,"opportunities":[{"id":"src-a"},{"id":"src-b"}]}'
+OLD=$(run "insert into public.research_runs (analysis_id, kind, status, state, result, result_version, completed_at) values ('$AID','opportunities','completed','{}','$PREV',9,now()) returning run_id")
+run "insert into public.research_spend values ('$OLD','web',2,now()); insert into public.research_budget (run_id, used_micro_usd) values ('$OLD', 5000)" >/dev/null
+run "update public.workspaces set last_research_at = now() - interval '2 days' where owner_hash='$G'" >/dev/null
+# As the route does: claim, then restart only when the claim was charged.
+for i in $(seq 1 8); do run "select case when public.claim_workspace_research('$AID','$G',true) = 'refresh' then 'charged:' || public.restart_research_run('$AID','opportunities')::text else 'refused' end" & done > /tmp/ff_c6.$$; wait
+LEFT=$(run "select refreshes_remaining from public.founder_entitlements where owner_hash='$G'")
+STATE=$(run "select status || '|' || (state = jsonb_build_object('previous', '$PREV'::jsonb))::text || '|' || (run_id <> '$OLD')::text from public.research_runs where analysis_id='$AID'")
+LEDGER=$(run "select (select count(*) from public.research_spend where run_id='$OLD') + (select count(*) from public.research_budget where run_id='$OLD')")
+[ "$(grep -c 'charged:true' /tmp/ff_c6.$$)" = 1 ] && [ "$(grep -c refused /tmp/ff_c6.$$)" = 7 ] && [ "$LEFT" = 9 ] && [ "$STATE" = "queued|true|true" ] && [ "$LEDGER" = 0 ] \
+  || fail "research deeper race: $(sort /tmp/ff_c6.$$ | uniq -c | xargs) left=$LEFT state=$STATE ledger=$LEDGER"
+echo "6 research deeper double-submit: 1 charged and restarted, 7 refused, 9 credits left, previous kept"
+
+# 7. Ten parallel restarts of one completed run (no claim in front): one wins, no errors, previous not nested.
+AID=$(analysis "$G" deeper-race2.com); run "update public.analyses set status='completed', completed_at=now() where id='$AID'" >/dev/null
+OLD=$(run "insert into public.research_runs (analysis_id, kind, status, state, result, result_version, completed_at) values ('$AID','opportunities','completed','{}','$PREV',9,now()) returning run_id")
+run "insert into public.research_budget (run_id, used_micro_usd) values ('$OLD', 5000)" >/dev/null
+for i in $(seq 1 10); do (run "select public.restart_research_run('$AID','opportunities')" 2>&1 || echo ERROR) & done > /tmp/ff_c7.$$; wait
+STATE=$(run "select (state = jsonb_build_object('previous', '$PREV'::jsonb))::text from public.research_runs where analysis_id='$AID'")
+[ "$(grep -c '^t$' /tmp/ff_c7.$$)" = 1 ] && [ "$(grep -c '^f$' /tmp/ff_c7.$$)" = 9 ] && ! grep -q ERROR /tmp/ff_c7.$$ && [ "$STATE" = true ] \
+  || fail "restart race: $(sort /tmp/ff_c7.$$ | uniq -c | xargs) state=$STATE"
+echo "7 parallel restarts: 1 restarted, 9 no-ops, no errors, previous kept once"
+
+# 8. Ten parallel "Try again" on a failed re-run that had spent: one restart, no FK errors, previous kept.
+AID=$(analysis "$G" deeper-race3.com); run "update public.analyses set status='completed', completed_at=now() where id='$AID'" >/dev/null
+OLD=$(run "insert into public.research_runs (analysis_id, kind, status, state, error) values ('$AID','opportunities','failed',jsonb_build_object('previous','$PREV'::jsonb,'found','[1,2]'::jsonb),'{\"code\":\"internal\",\"message\":\"x\",\"retryable\":true}') returning run_id")
+run "insert into public.research_spend values ('$OLD','web',2,now()); insert into public.research_budget (run_id, used_micro_usd) values ('$OLD', 5000)" >/dev/null
+for i in $(seq 1 10); do (run "select public.start_research_run('$AID','opportunities')" 2>&1 || echo ERROR) & done > /tmp/ff_c8.$$; wait
+STATE=$(run "select status || '|' || (state = jsonb_build_object('previous', '$PREV'::jsonb))::text from public.research_runs where analysis_id='$AID'")
+[ "$(grep -c '^t$' /tmp/ff_c8.$$)" = 1 ] && [ "$(grep -c '^f$' /tmp/ff_c8.$$)" = 9 ] && ! grep -q ERROR /tmp/ff_c8.$$ && [ "$STATE" = "queued|true" ] \
+  || fail "failed retry race: $(sort /tmp/ff_c8.$$ | uniq -c | xargs) state=$STATE"
+echo "8 parallel failed-run retries: 1 restarted, 9 no-ops, no FK errors, previous kept"
 rm -f /tmp/ff_c*.$$

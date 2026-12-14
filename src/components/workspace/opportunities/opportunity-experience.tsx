@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Bookmark, BookmarkCheck, ChevronDown, Download, Search } from "lucide-react";
@@ -8,6 +8,8 @@ import { UpgradeButton } from "@/components/workspace/upgrade-button";
 import { BuyerModelPicker } from "@/components/workspace/opportunities/buyer-model";
 import { OpportunityDrawer } from "@/components/workspace/opportunities/opportunity-drawer";
 import { ResearchProgress } from "@/components/workspace/opportunities/research-progress";
+import { ResearchDeeper } from "@/components/workspace/research-deeper";
+import { researchDeeperState } from "@/lib/workspace/research-deeper-state";
 import { strategyBuyerModel, type Opportunity, type OpportunityResearch } from "@/lib/intelligence/opportunities";
 import { opportunitiesCsv } from "@/lib/opportunities-csv";
 import type { OpportunityView } from "@/lib/server/opportunities/pipeline";
@@ -103,7 +105,8 @@ export function OpportunityExperience({
   const result: OpportunityResearch | null = data.research?.result ?? null;
   const { entitlement, restricted } = data;
   const allowance = researchAllowance(entitlement, data.workspace ?? null);
-  const creditBar = <CreditBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} creditsLeft={entitlement.refreshesRemaining} busy={busy} onRun={() => void post("refresh")} />;
+  const deeper = <ResearchDeeper analysisId={analysisId} state={researchDeeperState(data)} page="opportunities" productName={hints.productName} onStarted={setData} />;
+  const creditBar = <CreditBar analysisId={analysisId} allowance={allowance} founderPass={entitlement.founderPass} creditsLeft={entitlement.refreshesRemaining} action={deeper} />;
 
   return (
     <div className="workspace-container space-y-7 py-7 sm:py-9">
@@ -117,6 +120,7 @@ export function OpportunityExperience({
           allowance={allowance}
           busy={busy}
           onStart={() => void post("start")}
+          deeper={deeper}
         />
       )}
 
@@ -182,7 +186,7 @@ export function OpportunityExperience({
   );
 }
 
-function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }: { analysisId: string; hints: WebsiteHints; entitlement: OpportunityPayload["entitlement"]; allowance: ReturnType<typeof researchAllowance>; busy: boolean; onStart: () => void }) {
+function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart, deeper }: { analysisId: string; hints: WebsiteHints; entitlement: OpportunityPayload["entitlement"]; allowance: ReturnType<typeof researchAllowance>; busy: boolean; onStart: () => void; deeper: ReactNode }) {
   return (
     <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,1fr)]">
       <div className="border-l-4 border-sun bg-white p-6 shadow-tile sm:p-8">
@@ -200,12 +204,8 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
           ) : allowance.locked ? (
             entitlement.founderPass ? null : <UpgradeButton analysisId={analysisId} label="Unlock 5 workspaces · $19" />
           ) : entitlement.founderPass ? (
-            // Founder Pass never sees a purchase prompt: a used included run means research costs one credit.
-            allowance.canRefresh ? (
-              <button type="button" disabled={busy} onClick={onStart} className="rounded-full bg-ink px-6 py-3 text-sm font-bold text-cream transition-transform active:scale-[0.98] disabled:opacity-50">
-                {busy ? "Starting research…" : "Run research · 1 credit"}
-              </button>
-            ) : null
+            // Founder Pass never sees a purchase prompt: a used included run means research costs one credit, confirmed first.
+            allowance.canRefresh ? deeper : null
           ) : (
             <UpgradeButton analysisId={analysisId} label="Get Founder Pass · $19" />
           )}
@@ -248,7 +248,7 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
 
 const noSubscription = () => () => {};
 
-function CreditBar({ analysisId, allowance, founderPass, creditsLeft, busy, onRun }: { analysisId: string; allowance: ReturnType<typeof researchAllowance>; founderPass: boolean; creditsLeft: number; busy: boolean; onRun: () => void }) {
+function CreditBar({ analysisId, allowance, founderPass, creditsLeft, action }: { analysisId: string; allowance: ReturnType<typeof researchAllowance>; founderPass: boolean; creditsLeft: number; action: ReactNode }) {
   // Times are formatted after mount: they depend on the reader's clock and time zone.
   const when = useSyncExternalStore(noSubscription, () => (allowance.refreshAt ? formatAvailableAt(allowance.refreshAt) : null), () => null);
   const message = allowance.locked
@@ -263,10 +263,8 @@ function CreditBar({ analysisId, allowance, founderPass, creditsLeft, busy, onRu
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sand-deep bg-white px-4 py-3 text-sm">
       <p className="text-muted">{message}</p>
-      {allowance.canRefresh ? (
-        <button type="button" disabled={busy} onClick={onRun} className="min-h-10 rounded-full border-2 border-ink px-4 text-sm font-bold hover:bg-sand disabled:opacity-50">
-          {busy ? "Starting…" : "Run new research · Uses 1 credit"}
-        </button>
+      {founderPass && !allowance.locked ? (
+        action
       ) : !founderPass && !allowance.locked ? (
         <UpgradeButton analysisId={analysisId} label="Founder Pass · $19" />
       ) : null}
