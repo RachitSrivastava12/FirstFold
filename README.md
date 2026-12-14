@@ -1,111 +1,583 @@
 # FirstFold
 
-AI has made building a product easier; finding its first customers is still hard. FirstFold turns a founder's website into an evidence-backed customer acquisition plan: named prospects and people already asking for a solution, each linked to the public source that justifies it, alongside verified competitors, pricing and pain points, a website review and a tracker for outreach. Enter a URL to see the first website and product findings within a minute; deeper customer research is an explicit action. The saved SendURL example at `/example` uses manually reviewed research and makes no provider calls.
+**You built the product. Now find your customers.**
 
-## Local setup
+FirstFold is an AI-powered customer discovery and market intelligence workspace for founders, indie hackers and early-stage startups.
+
+Turn a product website into an actionable customer acquisition plan, backed by real companies, public evidence, competitor research and practical recommendations.
+
+[Try FirstFold](https://firstfold-zeta.vercel.app)
+
+Built for the **8x Play Engineer assignment**.
+
+---
+
+## The idea
+
+AI has dramatically reduced the barrier to building software. A solo founder can now ship a functional SaaS product in days rather than months.
+
+But building a product and building a business are two different things.
+
+Founders still struggle with fundamental questions:
+
+- Who should my first customers be?
+- Where can I find them?
+- Why would they buy my product?
+- What alternatives are they already using?
+- Is my website communicating the right message?
+- What should I do next?
+
+Answering these questions often involves hours of manual research across search engines, company websites, developer communities and competitor pricing pages.
+
+FirstFold brings that workflow into a single product.
+
+The goal is not to generate another generic AI business report. It is to help founders move from a shipped product to their first paying customers.
+
+## Who it is for
+
+- Indie hackers launching their first SaaS.
+- Technical founders who are comfortable building but unfamiliar with distribution.
+- Early-stage startups validating new customer segments.
+- Small teams exploring new markets without a dedicated research team.
+
+## Why now?
+
+AI-assisted development is making product creation increasingly accessible.
+
+As the cost of building decreases, customer acquisition, positioning and distribution become increasingly important differentiators.
+
+FirstFold is built around that shift.
+
+**The next bottleneck is not necessarily building software. It is finding people willing to pay for it.**
+
+---
+
+## The user journey
+
+FirstFold is designed around progressive value delivery rather than a lengthy onboarding process.
+
+### 1. Paste a website
+
+No questionnaire, account creation or credit card is required to begin.
+
+The founder enters their product URL, and FirstFold analyses the website to understand its offering, positioning, capabilities and likely customers.
+
+### 2. Receive immediate value
+
+Before signing up, users receive an initial product overview and website review, including:
+
+- Product understanding.
+- Potential customer segments.
+- Website messaging and positioning.
+- Prioritised recommendations.
+- Existing strengths worth preserving.
+- Suggested changes to validate with real visitors.
+
+The initial experience is designed to deliver useful insights within the first minute, although actual processing time depends on website accessibility and external providers.
+
+### 3. Discover customers
+
+Users sign in to unlock deeper customer and market research.
+
+FirstFold searches public sources for relevant companies, people, customer problems and distribution opportunities.
+
+Findings are progressively surfaced as research runs, rather than making users wait for the entire report.
+
+### 4. Evaluate the evidence
+
+Each opportunity is assessed using three separate dimensions:
+
+- **Product fit:** Does the prospect have a relevant workflow or use case?
+- **Buying intent:** Is there evidence that they are actively looking for a solution?
+- **Evidence confidence:** How strongly do the available sources support the finding?
+
+A relevant company is not automatically treated as an active buyer.
+
+### 5. Take action
+
+Users can review source evidence, save opportunities, prepare outreach drafts, export research and track their progress.
+
+The experience is designed to turn research into decisions, not simply accumulate information.
+
+---
+
+## Product capabilities
+
+| Capability | Purpose |
+|---|---|
+| Website Review | Understand positioning, messaging, conversion friction and improvements worth testing. |
+| Customer Discovery | Identify potential customers and relevant public evidence. |
+| Market Intelligence | Understand competitors, published pricing, market pain and potential differentiation. |
+| Opportunity Tracker | Save and organise prospects throughout the acquisition process. |
+| Targeted Research | Investigate specific customer segments, industries, geographic markets or market problems. |
+| Ask FirstFold | Explore questions through the contextual assistant. |
+| Multiple Workspaces | Manage research for different products independently. |
+| CSV Export | Bring research into existing sales and customer acquisition workflows. |
+
+---
+
+## Monetisation
+
+FirstFold uses a freemium model with a contextual upgrade path.
+
+Users experience the product's value before being asked to pay.
+
+### Explorer — Free
+
+- Website analysis and review.
+- One product workspace.
+- One included customer research run.
+- Access to three qualified opportunities, when available.
+- Basic market intelligence.
+- Save up to three active opportunities.
+
+### Founder Pass — $19 one-time
+
+- Up to five product workspaces.
+- One included research run per workspace.
+- Ten additional research credits.
+- Access to all available qualified opportunities.
+- Full market intelligence.
+- Expanded opportunity tracking.
+- Outreach drafts and CSV export.
+- Targeted follow-up research.
+
+One research credit represents one additional research run. Viewing existing results, navigating the workspace or refreshing the browser does not consume credits.
+
+### Where the paywall sits
+
+The paywall appears when users encounter additional research findings or premium capabilities.
+
+Rather than asking users to purchase access to an unknown outcome, FirstFold lets them evaluate the quality of the initial research first.
+
+### Why users would pay
+
+A founder does not need hundreds of generic leads. They need a small number of relevant opportunities that are worth pursuing.
+
+If FirstFold saves several hours of research or helps a founder discover a valuable customer, the $19 purchase can justify itself.
+
+The initial pricing is a hypothesis designed to validate willingness to pay. Longer-term pricing would be informed by retention, research costs and actual customer outcomes.
+
+### Payment implementation
+
+Checkout is integrated through Dodo Payments.
+
+The implementation includes:
+
+- Hosted checkout.
+- Signed webhook verification.
+- Server-side entitlement management.
+- Idempotent payment processing.
+- Research credit accounting.
+- Refund and dispute reconciliation.
+- Separation of test and live payment environments.
+
+**The assignment deployment uses test-mode payments. No real payment is required to evaluate the checkout experience.**
+
+---
+
+## Architecture
+
+FirstFold uses a full-stack TypeScript architecture with a server-driven research pipeline, persistent workspaces and database-backed entitlements.
+
+```mermaid
+flowchart TD
+    U["Founder / User"] --> UI["Next.js + React Interface"]
+
+    UI --> API["Server-side API Layer"]
+    UI --> AUTH["Supabase Authentication"]
+
+    AUTH --> API
+
+    API --> WA["Website Analysis"]
+    API --> RO["Research Orchestrator"]
+    API --> WS["Workspace and Tracker Services"]
+    API --> PAY["Payment and Entitlement Services"]
+
+    WA --> FC["Firecrawl"]
+    WA --> AI["Gemini"]
+
+    RO --> EXA["Exa Search"]
+    RO --> PUB["Public Web, GitHub and HN"]
+    RO --> FC
+    RO --> AI
+
+    RO --> Q["Evidence Assessment and Qualification"]
+    Q --> DB[("Supabase PostgreSQL")]
+
+    WA --> DB
+    WS --> DB
+    PAY --> DB
+
+    DB --> API
+
+    PAY --> DODO["Dodo Payments Checkout"]
+    DODO --> WH["Verified Payment Webhooks"]
+    WH --> PAY
+
+    API --> UI
+```
+
+### Technology stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js, React, TypeScript |
+| Styling | Tailwind CSS |
+| Backend | Next.js server-side APIs |
+| Database | PostgreSQL via Supabase |
+| Authentication | Supabase Auth, Google OAuth, email OTP |
+| AI reasoning | Google Gemini |
+| Website extraction | Firecrawl |
+| Search and discovery | Exa and public-source research |
+| Payments | Dodo Payments |
+| Deployment | Vercel |
+| Testing | Vitest, offline evaluations, SQL and concurrency tests |
+
+---
+
+## Research pipeline
+
+The research system is designed as a multi-stage pipeline rather than a single prompt that generates an entire report.
+
+```mermaid
+flowchart TD
+    A["Product URL"] --> B["Website discovery and extraction"]
+    B --> C["Product understanding"]
+    C --> D["Customer segments and research strategy"]
+
+    D --> E["Customer discovery"]
+    D --> F["Competitor discovery"]
+    D --> G["Market pain discovery"]
+
+    E --> H["Source retrieval"]
+    F --> H
+    G --> H
+
+    H --> I["Evidence extraction"]
+    I --> J["Qualification and deduplication"]
+
+    J --> K["Fit, intent and confidence assessment"]
+    K --> L["Persist verified findings"]
+    L --> M{"Coverage sufficient?"}
+
+    M -->|No, budget available| N["Targeted second research pass"]
+    N --> H
+
+    M -->|Yes or budget reached| O["Finalise available findings"]
+    O --> P["Actionable recommendations"]
+    P --> R["Workspace, tracker and export"]
+```
+
+### Product understanding
+
+The website is analysed to establish:
+
+- Core product capabilities.
+- The problem being solved.
+- Likely buyer segments.
+- Observable customer workflows.
+- Product positioning and differentiation.
+
+This context guides subsequent research rather than relying on generic industry keywords.
+
+### Adaptive discovery
+
+Research queries are generated around the product's actual use cases.
+
+When the initial research produces insufficient coverage, the system can perform a targeted second pass within its configured research budget.
+
+### Evidence-based qualification
+
+Candidates are assessed against retrieved source content.
+
+The pipeline distinguishes between:
+
+- Potential customers.
+- Identifiable decision-makers.
+- Active demand signals.
+- Market pain.
+- Competitors.
+- Communities and distribution channels.
+
+These categories are deliberately separated to avoid presenting every relevant search result as a sales lead.
+
+### Progressive results
+
+Verified findings are persisted and surfaced during research.
+
+This reduces perceived latency and allows users to begin evaluating results before the entire research process finishes.
+
+### Cost and reliability controls
+
+External research introduces variable latency and cost.
+
+The implementation incorporates:
+
+- Bounded provider concurrency.
+- Research budgets and spending reservations.
+- Request timeouts and retries.
+- Source deduplication.
+- Persistent research state.
+- Controlled research frequency.
+- Server-side credit enforcement.
+
+These controls help keep research costs predictable and protect the product's monetisation model.
+
+---
+
+## Key product and engineering decisions
+
+### Value before registration
+
+Website analysis is available before authentication.
+
+Requiring an account before demonstrating any value creates unnecessary friction, particularly for founders evaluating a new product.
+
+### Evidence over volume
+
+Returning fewer relevant prospects is preferable to returning a large list of poorly qualified leads.
+
+FirstFold separates inferred product fit from demonstrated buying intent and provides supporting sources.
+
+### AI for reasoning, deterministic code for business rules
+
+AI is useful for understanding products, interpreting evidence and generating research strategies.
+
+However, authentication, payments, workspace ownership, entitlements and credit accounting should not depend on model decisions.
+
+These responsibilities are enforced through application logic and database operations.
+
+### Progressive disclosure
+
+The overview presents the most important next action first.
+
+Detailed research, source evidence and supporting explanations remain available when users need them.
+
+### Research credits instead of unlimited generation
+
+Research involves paid external providers.
+
+A bounded credit model creates a clear relationship between customer value, usage and operational cost while allowing unlimited access to existing results.
+
+### Research is not certainty
+
+A recommendation is a hypothesis to validate, not a guaranteed business outcome.
+
+Missing evidence, incomplete coverage and unavailable competitor pricing should be communicated rather than fabricated.
+
+---
+
+## Security and data integrity
+
+The application includes:
+
+- Server-side authentication and workspace ownership checks.
+- Database-backed access controls.
+- Protected provider credentials.
+- Atomic workspace and credit accounting operations.
+- Idempotent payment processing.
+- Webhook signature verification.
+- Server-side premium feature enforcement.
+- Protection against duplicate research submissions.
+- Controlled research budgets and usage limits.
+
+Security-sensitive operations are kept outside the client and AI reasoning layers.
+
+---
+
+## Getting the first 100 paying customers
+
+I would use FirstFold itself as part of its initial customer acquisition strategy.
+
+The initial target is technical founders who have recently launched a product but have not established a repeatable distribution channel.
+
+### Phase 1 — Founder-led acquisition
+
+**Target: 20 paying customers**
+
+Find recently launched SaaS products through founder communities, launch platforms and public founder posts.
+
+Personally review their products using FirstFold and share a genuinely useful finding.
+
+The objective is to start conversations, understand their acquisition problems and convert early users into paying customers.
+
+### Phase 2 — Build in public
+
+**Target: 30 additional paying customers**
+
+Publish practical product and customer acquisition breakdowns on X, LinkedIn and relevant founder communities.
+
+Examples:
+
+- How a newly launched SaaS could find its first customers.
+- Which customer segments an early-stage developer tool should investigate.
+- How competitor positioning reveals underserved workflows.
+
+Each breakdown demonstrates FirstFold's value through a real use case rather than generic promotional content.
+
+### Phase 3 — Partnerships and referrals
+
+**Target: 25 additional paying customers**
+
+Partner with indie hacker communities, startup newsletters, developer communities and founder-focused creators.
+
+Introduce a referral mechanism after validating the core product experience.
+
+### Phase 4 — Organic discovery
+
+**Target: 25 additional paying customers**
+
+Create useful, search-oriented content around customer discovery, SaaS positioning, competitor research and go-to-market planning.
+
+Use anonymised or permissioned research examples to demonstrate the product's capabilities.
+
+### Acquisition targets
+
+| Channel | Target paying customers |
+|---|---:|
+| Founder-led acquisition | 20 |
+| Build-in-public content | 30 |
+| Partnerships and referrals | 25 |
+| Organic discovery | 25 |
+| **Total** | **100** |
+
+At the current $19 price, 100 Founder Pass purchases would generate $1,900 in gross sales before taxes, payment fees and operating costs.
+
+These are acquisition targets, not existing traction.
+
+### Metrics I would track
+
+- Time to first useful insight.
+- Website analysis completion rate.
+- Visitor-to-signup conversion.
+- Research completion rate.
+- Percentage of users saving an opportunity.
+- Free-to-paid conversion.
+- Research cost per paying customer.
+- Repeat research usage.
+- Customer-reported acquisition outcomes.
+
+The most important long-term signal is whether users actually start valuable customer conversations because of FirstFold.
+
+---
+
+## What I would build next
+
+The immediate priority is improving customer discovery quality rather than expanding the feature surface.
+
+1. Improve named decision-maker discovery using permitted public sources.
+2. Improve detection of active demand and unmet customer needs.
+3. Strengthen website extraction for dynamic and interactive pages.
+4. Introduce feedback loops based on which opportunities users pursue.
+5. Measure onboarding and checkout conversion with real users.
+6. Validate recurring pricing based on actual research usage and retention.
+
+The longer-term vision is a founder operating system that connects product understanding, customer acquisition, positioning and market feedback.
+
+However, the immediate focus remains simple:
+
+**Help founders find their first customers.**
+
+---
+
+## Local development
+
+### Prerequisites
+
+- Node.js
+- npm
+- Supabase project
+- Gemini API access
+- Firecrawl API access
+- Exa API access
+- Dodo Payments test account
+
+### Installation
 
 ```bash
 npm install
-cp .env.example .env.local
+```
+
+Configure the environment variables required by the application in `.env.local`.
+
+Core configuration includes:
+
+```env
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SECRET_KEY=
+
+GEMINI_API_KEY=
+GEMINI_MODEL=
+
+FIRECRAWL_API_KEY=
+EXA_API_KEY=
+
+DODO_PAYMENTS_API_KEY=
+DODO_PAYMENTS_PRODUCT_ID=
+DODO_PAYMENTS_WEBHOOK_KEY=
+DODO_PAYMENTS_ENVIRONMENT=test_mode
+```
+
+Apply the SQL migrations in `supabase/migrations` in chronological order to a development Supabase database.
+
+Configure the authentication providers and callback URLs for your environment.
+
+Start the development server:
+
+```bash
 npm run dev
 ```
 
-Set the provider and Supabase values in `.env.local`. Never put server keys in `NEXT_PUBLIC_` variables. Without Supabase, local development uses in-memory state; checkout and account recovery require persistent storage. No provider result is fabricated when a key is missing.
+Open `http://localhost:3000`.
 
-## Product and usage
+Never commit real API keys or production credentials.
 
-- **Public:** the website review of any URL and the saved example. Everything else (research, market intelligence, tracker, payments) requires signing in with Google or a six-digit email code. Work done before signing in is claimed by the account atomically and once (`claim_owner`), so nothing is lost or duplicated.
-- **Explorer (free):** one workspace (a registrable domain such as `acme.com`) with one included research run. It shows three qualified prospects with evidence, profile links and an editable draft, basic market intelligence, and three tracker saves.
-- **Founder Pass:** $19 once. Five workspaces, each with one included research run, plus ten shared research credits for re-running research (at most one per workspace per 24 hours). Every result, the full market intelligence, unlimited tracker saves and drafts, and CSV export. There is no subscription. Workspace, run and credit limits are enforced atomically in Postgres (`create_workspace`, `start_research_run`; the database calls a research credit a "refresh"). A run that fails before verifying anything returns its run or credit; a run that verifies some findings and then hits its spending limit or a failing step finishes as a partial result with a coverage notice instead of discarding what it found.
-- **Named prospects:** the customers track looks for real people and organisations, verified on the page that names them. For prosumer and consumer products it looks for individuals' own posts (blogs, newsletters, Hacker News comments); for business products it looks for companies whose own pages, or job listings, show the workflow, plus the people their own site names. Each prospect carries a basis: *active demand* (they asked, in their own words) or *inferred fit* (they do the workflow, no request). Profile links are only ones the prospect publishes (their own site, their platform page, or their Hacker News "about"); nothing is guessed or looked up from private sources, and no email address is ever inferred. Reddit, Product Hunt, LinkedIn and X pages are not collected.
-- Research only starts from an explicit button. GET routes only read persisted state. After the start, the server drives the leased steps itself inside `after()` for up to ~52 s per invocation, then hands over to `/api/research/worker` with an HMAC-signed, two-minute token, so a run continues after the tab closes. Every step is persisted; if a handover is lost (for example a platform kill), the next workspace visit or the in-app pulse resumes a run idle for 45 s. There is no queue or cron: an abandoned run whose chain broke waits for the next visit.
-- The founder can correct the inferred buyer model (businesses, developers, prosumers, consumers, marketplace) before starting. Discovery tracks and sources follow that model.
-- Results classify workflow relevance separately from buying intent. Source links and limitations are kept with each opportunity. Outreach is editable and never sent automatically.
-- Accounts can be deleted from `/account` (`delete_account_data` then Supabase `auth.admin.deleteUser`): workspaces, analyses, research and saves are removed; payment records are kept, without name or email, for accounting and fraud checks. `/privacy` and `/terms` are public.
+---
 
-The workspace has Overview, Opportunities (Named prospects, Active demand, Communities, Distribution partners), Market Intelligence, Website Review and Tracker. Older saved analyses remain accessible; `/market` and `/growth` redirect to the new pages. Older customer and product routes are retained for saved links but are absent from primary navigation.
+## Testing and validation
 
-## Required configuration
+The project includes automated coverage for:
 
-See `.env.example` for optional limits and model controls.
+- Website understanding and extraction.
+- Research qualification and evidence assessment.
+- Research budgets and failure handling.
+- Workspace ownership and access.
+- Authentication and entitlement flows.
+- Payment processing and reconciliation.
+- Research credit accounting.
+- Database migrations and concurrent operations.
 
-| Variable | Purpose |
-| --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` | Persistent analyses, research, credits, purchases and tracker. Required in production. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase Auth (Google OAuth and email codes). Use the publishable/anon key; database RLS denies direct data access. |
-| `NEXT_PUBLIC_CONTACT_EMAIL` | Contact address shown on `/privacy`, `/terms` and the footer. |
-| `FIRECRAWL_API_KEY` | Website extraction and web research. |
-| `GEMINI_API_KEY` | Product understanding and opportunity research with the default LLM provider. `LLM_PROVIDER=openrouter` and `OPENROUTER_API_KEY` are the supported alternative. |
-| `EXA_API_KEY` | Optional prospect discovery (URLs only; FirstFold reads each page itself). Also set `OPP_MAX_EXA_SEARCHES` above zero. Its searches share the combined Firecrawl/Exa ceiling. Confirm intended use against Exa's terms before production. |
-| `DODO_PAYMENTS_API_KEY` | Dodo Payments API key for the configured mode. Server-only. |
-| `DODO_PAYMENTS_WEBHOOK_KEY` | Signing secret (`whsec_…`) of the `/api/payments/webhook` endpoint. |
-| `DODO_PAYMENTS_PRODUCT_ID` | The one-time $19 Founder Pass product (`pdt_…`). |
-| `DODO_PAYMENTS_ENVIRONMENT` | `test_mode` (default) or `live_mode`. A key from the other mode is refused. |
-| `NEXT_PUBLIC_SITE_URL` | Canonical deployed site URL for metadata, checkout redirects and (in production) research worker handovers. |
-| `RESEARCH_WORKER_SECRET` | Optional. Signs worker handover tokens; otherwise derived from `SUPABASE_SECRET_KEY`. Must be identical across instances. |
-| `RESEARCH_WORKER_ORIGIN` | Optional. Origin the server calls for handovers, when it differs from `NEXT_PUBLIC_SITE_URL` (for example, to bypass deployment protection). |
+Offline research evaluations are used alongside live research benchmarks to assess discovery quality without relying exclusively on paid API calls.
 
-Payments use Dodo Payments hosted checkout. The server creates each checkout for the configured product and records the session against its owner before redirecting. A signed webhook (Standard Webhooks, verified by the official SDK) or the founder's return only names a payment: the server fetches that payment from Dodo and grants the Founder Pass only if it succeeded, is exactly one Founder Pass at 1,900 USD cents before tax, and came from a checkout this server created for that owner in the same mode. The grant and the ten research credits are one atomic, idempotent database call, so duplicate webhooks and return visits never add credits twice. The return URL's parameters are never trusted on their own. Sign-in uses Supabase Auth: Google OAuth (PKCE, `/auth/google` → `/auth/callback`) and email OTP (`/api/auth/email`, `/api/auth/verify`). The email template must send `{{ .Token }}`; test delivery before launch.
+Type checking, linting and production builds are also part of the validation process.
 
-## Database migrations
+---
 
-Apply these additive migrations in filename order **to a local or staging database first**, then to production only after review:
+## Current limitations
 
-1. `20261212000000_analysis_pipeline.sql` — analyses and owner-scoped state.
-2. `20261213000000_website_assessment.sql` — website findings.
-3. `20261214000000_research.sql` — saved research and cache.
-4. `20261215000000_opportunity_research.sql` — three-track opportunity results and leases.
-5. `20261216000000_research_spend_ledger.sql` — per-run provider reservations.
-6. `20261217000000_product_completion.sql` — combined budget, purchases, credits, tracker and account sessions.
-7. `20261218000000_explorer_tracker.sql` — Explorer tracker cap and statuses. **Already applied manually to the FirstFold project; do not reapply.**
-8. `20261219000000_tracker_cap_active_only.sql` — counts only non-dismissed rows toward the Explorer cap. **Applied manually; do not reapply.**
-9. `20261220000000_dodo_payments.sql` — Dodo checkout records, payments and the atomic grant function. Additive; the Stripe-era `founder_purchases` table is kept as history.
-10. `20261221000000_accounts_workspaces.sql` — accounts linked to Supabase users, atomic claiming of anonymous work, workspaces, included runs, shared research credits (`refreshes` in SQL), the Founder Pass grant with ten credits, and account deletion. Additive; converts unused legacy credits.
-11. `20261222000000_payment_reversals.sql` — forward-only `revoke_founder_payment`: a verified refund or lost dispute removes the pass (unless another payment still covers it) and keeps the payment row for accounting and idempotent webhook replay.
+FirstFold is a working early-stage product, not a finished commercial research platform.
 
-`scripts/test-migrations.sh` applies every migration twice to a disposable local Postgres and runs `supabase/tests/*.test.sql` plus the concurrency races in `supabase/tests/concurrency.sh`. Run it before applying anything to production.
+- Research coverage depends on publicly accessible sources.
+- Relevant prospects may not demonstrate active buying intent.
+- Named decision-makers and public contact routes are not always available.
+- Dynamic websites can introduce extraction inaccuracies.
+- Research latency varies with external providers.
+- Checkout is currently demonstrated in test mode.
 
-If earlier files were applied through the SQL Editor, inspect the actual tables, columns and functions before applying anything: SQL Editor changes are absent from CLI migration history, so `supabase db push` can try to replay applied files. Object inspection of the connected FirstFold project on 13 December 2026 found all eleven migrations present. Reconcile migration history separately before using `db push`. These migrations enable RLS and revoke `anon`/`authenticated` table access; the server uses the secret key and applies owner checks. Do not expose that key to the browser.
+These are areas for continued validation and improvement with real users.
 
-## Dodo Payments test setup
+---
 
-1. In the Dodo dashboard, keep **Test mode** on (sidebar switch). Products, keys and webhooks belong to one mode.
-2. **Products** → create a product: name "FirstFold Founder Pass", **Pricing type: One Time**, fixed price **19.00 USD**, and the tax category that fits a digital SaaS product. Tax-inclusive or tax-exclusive both work: the server reads the product's price from Dodo and checks each payment the way that price charges it. Keep **pay what you want**, **purchasing power parity**, discounts and adaptive pricing off: any of them changes the amount, and the server would then refuse to grant. Save, open **View details** and copy the `pdt_…` ID into `DODO_PAYMENTS_PRODUCT_ID`.
-3. **Developer → API Keys → Add API key**; copy it once into `DODO_PAYMENTS_API_KEY` and set `DODO_PAYMENTS_ENVIRONMENT=test_mode`.
-4. **Developer → Webhooks → Add endpoint**: URL `https://YOUR_DOMAIN/api/payments/webhook`, events `payment.succeeded`, `payment.failed`, `payment.cancelled`. Copy the signing secret from the endpoint's **Overview** into `DODO_PAYMENTS_WEBHOOK_KEY`.
-5. Apply migration `20261220000000_dodo_payments.sql`, redeploy, then from an owned analysis click an upgrade button. Pay with test card `4242 4242 4242 4242`, expiry `06/32`, CVC `123`. The overview page confirms the pass; check `founder_payments` has one row and the entitlement shows ten research credits. Replay the event from the dashboard: nothing changes. A declined test card (`4000 0000 0000 0002`) grants nothing.
+## Author
 
-No payment keys are included in the repository. Without them, checkout returns a configuration error; it never simulates payment. Live mode needs `live_mode` keys, product and webhook created in live mode, and a reviewed release.
+**Rachit Srivastava**
 
-**Going live (do once, in this order):** (1) set the live `DODO_PAYMENTS_*` values in Vercel; (2) in the Supabase SQL Editor run `select public.revoke_test_mode_grants();`, which withdraws every test-mode Founder Pass and what it granted (owners with a live or Stripe-era purchase keep the pass); (3) redeploy. A live deployment already refuses test-mode checkouts; this step removes what test purchases granted before the switch.
+[Portfolio](https://rachit.fun) · [GitHub](https://github.com/RachitSrivastava12)
 
-## Verification
+Built for the 8x Play Engineer assignment.
 
-```bash
-npm run lint
-npm run typecheck
-npm test
-npm run build
-npm run eval:research
-scripts/test-migrations.sh      # needs a local Postgres 16
-```
-
-`eval:research` uses offline synthetic fixtures and a frozen independent holdout. The six manually reviewed SendURL companies are development regression cases, not independent evaluation. Live evaluation requires an explicit opt-in and spends provider credits; do not run it as part of routine tests.
-
-## Deployment checklist and limits
-
-1. Apply migrations locally or in staging and verify RLS, purchase idempotency and credit races with a real Postgres instance.
-2. Set production Supabase, provider and Dodo Payments **test-mode** variables; configure Supabase Auth (Google provider, email OTP template, Site URL and redirect URLs `https://YOUR_DOMAIN/auth/callback` and `http://localhost:3000/auth/callback`) and the Dodo webhook.
-3. Run lint, typecheck, tests, offline evaluation and production build. Browser-check desktop and mobile, including loading, empty, partial, failure, cancellation and payment confirmation states.
-4. Deploy to an HTTPS host with serverless route duration of at least 60 seconds. Set `NEXT_PUBLIC_SITE_URL` to its public origin. Complete a Dodo test-mode purchase and confirm persisted entitlement before enabling real users.
-
-### Known limitations
-
-- Research continues server-side through worker handovers; with no queue or cron, a run whose chain broke resumes only on the next workspace visit.
-- Provider costs are estimated and reserved before requests with conservative per-run ceilings; actual vendor invoices can differ.
-- A run that reaches its spending limit keeps what it verified and is marked partial. Coverage depends on public pages: sites that block fetching, or buyers who never write publicly, yield fewer prospects.
-- Fit and buying intent are model judgements over cited public text. Every claim links to its source so the founder can check it; none is a guarantee that a prospect will buy.
-- Gemini's free tier may use submitted content to improve Google's products (disclosed in `/privacy`); use a paid key or OpenRouter for production traffic you don't want used that way.
-- Unclaimed anonymous work is not automatically deleted yet.
-- The free preview and sign-in endpoints have rate limits; a public launch still needs abuse monitoring. Set `NEXT_PUBLIC_CONTACT_EMAIL` so `/privacy` and `/terms` show a real removal-request address.
-- Real checkout, email delivery and SQL migrations cannot be confirmed without configured external services and a test database. Complete a Dodo test-mode purchase before enabling live mode.
+*AI made it easier to build products. FirstFold is built to help with what comes next.*
