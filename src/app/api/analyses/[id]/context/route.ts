@@ -3,6 +3,7 @@ import { founderContextSchema, type FounderContext } from "@/lib/intelligence/op
 import { AppError } from "@/lib/server/app-error";
 import { assertSameOrigin, currentOwnerHash, errorResponse, json, readJson } from "@/lib/server/http";
 import { getStore } from "@/lib/server/store";
+import { researchAnalysisId } from "@/lib/server/research-home";
 
 /**
  * The founder's corrections and preferences for an analysis they own:
@@ -18,7 +19,8 @@ async function ownedAnalysis(context: RouteContext<"/api/analyses/[id]/context">
   const store = getStore();
   const record = await store.getForOwner(id, ownerHash);
   if (!record) throw new AppError("not_found");
-  return { id, store };
+  // Corrections belong with the research they steer.
+  return { id: await researchAnalysisId(store, id, ownerHash), store };
 }
 
 export async function GET(_request: Request, context: RouteContext<"/api/analyses/[id]/context">) {

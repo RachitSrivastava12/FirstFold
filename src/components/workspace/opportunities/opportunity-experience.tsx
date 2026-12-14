@@ -190,6 +190,13 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
             </button>
           ) : allowance.locked ? (
             entitlement.founderPass ? null : <UpgradeButton analysisId={analysisId} label="Unlock 5 workspaces · $19" />
+          ) : entitlement.founderPass ? (
+            // Founder Pass never sees a purchase prompt: a used included run means research costs one credit.
+            allowance.canRefresh ? (
+              <button type="button" disabled={busy} onClick={onStart} className="rounded-full bg-ink px-6 py-3 text-sm font-bold text-cream transition-transform active:scale-[0.98] disabled:opacity-50">
+                {busy ? "Starting research…" : "Run research · 1 credit"}
+              </button>
+            ) : null
           ) : (
             <UpgradeButton analysisId={analysisId} label="Get Founder Pass · $19" />
           )}
@@ -200,7 +207,13 @@ function StartPanel({ analysisId, hints, entitlement, allowance, busy, onStart }
                 : "This workspace is locked: Explorer includes one workspace. It stays readable."
               : allowance.canStart
                 ? "Your first research run is included with this workspace and uses no credits. It takes a few minutes, shows findings as they’re verified, and keeps running if you close the tab."
-                : "Explorer’s free research run was used in another workspace. Founder Pass includes one run in each of five workspaces, plus ten research credits."}{" "}
+                : entitlement.founderPass
+                  ? allowance.canRefresh
+                    ? `This workspace’s included run has been used. Running research again uses one of your ${credits(entitlement.refreshesRemaining)}.`
+                    : allowance.refreshAt
+                      ? "This workspace was researched in the last 24 hours. You can run research again after the cooldown."
+                      : "You’ve used all your research credits. Existing results stay available."
+                  : "Explorer’s free research run was used in another workspace. Founder Pass includes one run in each of five workspaces, plus ten research credits."}{" "}
             {allowance.canStart && "A run that fails is returned automatically."}
           </p>
         </div>

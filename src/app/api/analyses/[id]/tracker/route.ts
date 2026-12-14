@@ -4,6 +4,7 @@ import { assertSameOrigin, errorResponse, json, readJson, requireAccountOwner } 
 import { opportunityResearchSchema, type Opportunity } from "@/lib/intelligence/opportunities";
 import { entitlement, listTracked, saveTracked } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
+import { researchAnalysisId } from "@/lib/server/research-home";
 import { visibleOpportunityResult } from "@/lib/server/opportunity-access";
 
 const entrySchema = z.object({ opportunityId: z.string().min(8).max(64), status: z.enum(["saved", "contacted", "replied", "conversation_booked", "customer", "dismissed"]), notes: z.string().max(2000), draft: z.string().max(1200) });
@@ -15,7 +16,8 @@ async function context(route: RouteContext<"/api/analyses/[id]/tracker">) {
   const owner = await requireAccountOwner();
   const store = getStore();
   if (!await store.getForOwner(id, owner)) throw new AppError("not_found");
-  return { id, owner, store };
+  // The workspace's research analysis: re-reviewing the website must not hide earlier research or saved prospects.
+  return { id: await researchAnalysisId(store, id, owner), owner, store };
 }
 
 /** The server's copy of what was saved, so a refresh never empties the tracker. Size-capped. */

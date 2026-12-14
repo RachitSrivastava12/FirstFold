@@ -6,6 +6,7 @@ import { startOpportunityResearch } from "@/lib/server/opportunities/pipeline";
 import { callbackOrigin, driveAndChain, isLeased, isStalled } from "@/lib/server/opportunities/driver";
 import { claimResearch, refundResearch } from "@/lib/server/product-store";
 import { getStore } from "@/lib/server/store";
+import { researchAnalysisId } from "@/lib/server/research-home";
 import { opportunityPayload } from "@/lib/server/opportunity-access";
 
 export const maxDuration = 60;
@@ -18,7 +19,8 @@ async function context(route: RouteContext<"/api/analyses/[id]/opportunities">) 
   const owner = await requireAccountOwner();
   const store = getStore();
   if (!await store.getForOwner(id, owner)) throw new AppError("not_found");
-  return { id, owner, store };
+  // The workspace's research analysis: re-reviewing the website must not hide earlier research or saved prospects.
+  return { id: await researchAnalysisId(store, id, owner), owner, store };
 }
 
 /** Reads persisted state only. Never runs research. */

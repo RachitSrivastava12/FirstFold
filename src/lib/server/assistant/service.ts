@@ -16,6 +16,7 @@ import { assertSameOrigin } from "@/lib/server/http";
 import { opportunityPayload } from "@/lib/server/opportunity-access";
 import { getAnalysis } from "@/lib/server/pipeline/service";
 import { listTracked } from "@/lib/server/product-store";
+import { researchAnalysisId } from "@/lib/server/research-home";
 import type { AnalysisStore } from "@/lib/server/store/types";
 import { workspaceGate } from "@/lib/workspace/sections";
 
@@ -100,10 +101,12 @@ export function boundedTurns(messages: AssistantMessage[]): AssistantTurn[] | nu
 }
 
 async function gather(deps: AssistantDeps, snapshot: AnalysisSnapshot, owner: string, page: AssistantPage, question: string) {
+  // The same research analysis the workspace pages show.
+  const home = await researchAnalysisId(deps.store, snapshot.id, owner);
   const [payload, tracked, founder] = await Promise.all([
-    opportunityPayload(deps.store, snapshot.id, owner),
-    listTracked(snapshot.id, owner),
-    deps.store.getFounderContext(snapshot.id).catch(() => null),
+    opportunityPayload(deps.store, home, owner),
+    listTracked(home, owner),
+    deps.store.getFounderContext(home).catch(() => null),
   ]);
   return { payload, context: buildAssistantContext({ page, question, snapshot, payload, tracked, founder }) };
 }

@@ -172,6 +172,31 @@ export async function workspaceForAnalysis(analysisId: string, owner: string): P
   return (await listWorkspaces(owner)).find((item) => item.id === workspaceId) ?? null;
 }
 
+/**
+ * The owner's analyses in the same workspace as `analysisId`, newest first
+ * (including it). Each website review is a new analysis; research and the
+ * tracker stay with the analysis they were made on, so callers use this to
+ * find them again (see research-home.ts). Owner-scoped: another account's
+ * analyses never appear. Empty when the analysis isn't the owner's.
+ */
+export async function workspaceAnalysisIds(analysisId: string, owner: string): Promise<string[]> {
+  const client = db();
+  if (!client) {
+    const workspace = local.workspaces.get(local.analysisWorkspace.get(analysisId) ?? "");
+    if (!workspace || workspace.owner !== owner) return [];
+    return [...workspace.analyses].reverse();
+  }
+  const { data: own, error } = await client.from("analyses").select("workspace_id").eq("id", analysisId).eq("owner_hash", owner).maybeSingle();
+  check(error, "read analysis workspace");
+  if (!own) return [];
+  const workspaceId = (own.workspace_id as string | null | undefined) ?? null;
+  if (!workspaceId) return [analysisId];
+  const { data, error: listError } = await client.from("analyses").select("id").eq("workspace_id", workspaceId).eq("owner_hash", owner).order("created_at", { ascending: false }).limit(50);
+  check(listError, "list workspace analyses");
+  const ids = (data ?? []).map((row) => String(row.id));
+  return ids.includes(analysisId) ? ids : [analysisId, ...ids];
+}
+
 /** When the workspace's next refresh becomes possible, or null if it can refresh now. */
 export function refreshAvailableAt(workspace: Pick<WorkspaceSummary, "lastResearchAt">, now = Date.now()): string | null {
   if (!workspace.lastResearchAt) return null;

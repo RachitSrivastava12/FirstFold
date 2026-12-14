@@ -279,6 +279,22 @@ describe("Ask FirstFold: plan protection", () => {
   });
 });
 
+describe("Ask FirstFold: re-reviewed workspace", () => {
+  it("uses the workspace's earlier research and tracker when asked from a newer website review", async () => {
+    await withResearch();
+    setMemoryEntitlement(OWNER_A, { founderPass: true });
+    await saveTracked(world.analysisA, OWNER_A, { opportunityId: "c1", status: "contacted", notes: "", draft: "" });
+    const { id: newer } = await world.store.createOrReuse({ ownerHash: OWNER_A, submittedUrl: "tidyshift.example", normalizedUrl: "https://tidyshift.example/", domain: "tidyshift.example", dedupeWindowSeconds: 0 });
+    expect(newer).not.toBe(world.analysisA);
+    const response = await handleAssistantRequest(post(newer, ask("Who should I follow up with?", "tracker")), newer, deps(world, OWNER_A));
+    expect(response.status).toBe(200);
+    const system = world.calls[0].system;
+    expect(system).not.toMatch(/research has NOT been run/i);
+    expect(system).toContain("Visible Cafe: status contacted");
+    expect(system).toContain("Plan: Founder Pass");
+  });
+});
+
 describe("Ask FirstFold: missing research", () => {
   it("tells the model research hasn't run and still answers from the website", async () => {
     const response = await handleAssistantRequest(post(world.analysisA, ask("Rewrite my homepage headline.", "website")), world.analysisA, deps(world, OWNER_A));
